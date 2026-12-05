@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Camera, CheckCircle2, ImagePlus, KeyRound, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { getSavedGeminiKey, parseWithAI, saveGeminiKey } from '../engine/aiParser';
+import { detectAndAnnotateColoredDots } from '../engine/imageDotDetector';
 import { BaseOrientation, POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra';
 import { GivenElement, PolyhedronType } from '../types/geometry';
 
@@ -30,6 +31,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [imageMimeType, setImageMimeType] = useState<string>('image/jpeg');
+  const [detectedMarkersHint, setDetectedMarkersHint] = useState<string | undefined>(undefined);
 
   const [apiKey, setApiKey] = useState<string>(() => getSavedGeminiKey());
   const [showKeyInput, setShowKeyInput] = useState<boolean>(false);
@@ -48,17 +50,20 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     processFile(file);
   };
 
-  const recognizeImageAuto = async (b64: string, mime: string) => {
+  const recognizeImageAuto = async (b64: string, mime: string, markersHint?: string) => {
     setIsAnalyzing(true);
     setStatusMessage({
       type: 'ok',
-      text: 'Анализируем загруженный чертёж и выделенные точки...',
+      text: markersHint
+        ? 'Найдены цветные маркеры на чертеже — сопоставляем их с вершинами и рёбрами...'
+        : 'Анализируем загруженный чертёж и выделенные точки...',
     });
     try {
       const parsed = await parseWithAI({
         apiKey,
         imageBase64: b64,
         imageMimeType: mime,
+        detectedMarkersHint: markersHint,
       });
       const detectedOrientation: BaseOrientation | undefined =
         parsed.frontBottomEdge === 'AD' || parsed.frontBottomEdge === 'BC'
@@ -98,8 +103,10 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     }
   };
 
-  // Compress & resize uploaded image to max 1024px JPEG so upload & Vision API run 5x faster!
-  const compressImageFile = (file: File): Promise<{ previewUrl: string; base64: string; mime: string }> => {
+  // Compress & resize uploaded image to max 1024px AND run deterministic pixel-level color-dot detector!
+  const compressImageFile = (
+    file: File
+  ): Promise<{ previewUrl: string; base64: string; mime: string; markersHint?: string }> => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error('Ошибка чтения файла'));
@@ -144,12 +151,33 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-          const jpegUrl = canvas.toDataURL('image/jpeg', 0.86);
+
+          // Run deterministic RGB/HSV color-dot detector!
+          const { markers, annotatedCanvas } = detectAndAnnotateColoredDots(canvas);
+          let markersHint: string | undefined;
+          let finalPreviewUrl = rawDataUrl;
+
+          if (markers.length >= 2) {
+            markersHint = `На изображении обнаружено ровно ${markers.length} цветных точек сечения:\n` +
+              markers
+                .map(
+                  (m) =>
+                    `- Бирка [#${m.index}]: ${m.colorDesc} кружок в точке (x=${Math.round(
+                      m.normX * 100
+                    )}%, y=${Math.round(m.normY * 100)}% от верхнего левого угла)`
+                )
+                .join('\n');
+            // Show annotated preview so the student also sees that their colored dots #1, #2, #3 were locked on!
+            finalPreviewUrl = annotatedCanvas.toDataURL('image/png');
+          }
+
+          const jpegUrl = annotatedCanvas.toDataURL('image/jpeg', 0.9);
           const comma = jpegUrl.indexOf(',');
           resolve({
-            previewUrl: rawDataUrl,
+            previewUrl: finalPreviewUrl,
             base64: comma !== -1 ? jpegUrl.slice(comma + 1) : '',
             mime: 'image/jpeg',
+            markersHint,
           });
         };
         img.src = rawDataUrl;
@@ -164,12 +192,13 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     onClearElements();
 
     try {
-      const { previewUrl, base64, mime } = await compressImageFile(file);
+      const { previewUrl, base64, mime, markersHint } = await compressImageFile(file);
       setImagePreviewUrl(previewUrl);
       setImageMimeType(mime);
+      setDetectedMarkersHint(markersHint);
       if (base64) {
         setImageBase64(base64);
-        void recognizeImageAuto(base64, mime);
+        void recognizeImageAuto(base64, mime, markersHint);
       }
     } catch {
       setStatusMessage({ type: 'err', text: 'Не удалось прочитать файл изображения.' });

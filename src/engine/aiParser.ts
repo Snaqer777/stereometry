@@ -166,8 +166,9 @@ export async function parseWithAI(params: {
   problemText?: string;
   imageBase64?: string;
   imageMimeType?: string;
+  detectedMarkersHint?: string;
 }): Promise<ParseResult> {
-  const { apiKey, problemText, imageBase64, imageMimeType } = params;
+  const { apiKey, problemText, imageBase64, imageMimeType, detectedMarkersHint } = params;
 
   // 1. Try secure backend endpoint `/api/parse` first!
   try {
@@ -182,6 +183,7 @@ export async function parseWithAI(params: {
         problemText,
         imageBase64,
         imageMimeType,
+        detectedMarkersHint,
       }),
     });
 
@@ -223,6 +225,10 @@ export async function parseWithAI(params: {
   const parts: Record<string, unknown>[] = [];
   if (problemText && problemText.trim()) {
     parts.push({ text: `Условие задачи: ${problemText.trim()}` });
+  } else if (detectedMarkersHint) {
+    parts.push({
+      text: `На этом чертеже компьютерный детектор цвета уже нашёл и обвёл кружками с бирками [#1], [#2], ... все цветные точки сечения!\n${detectedMarkersHint}\nТвоя задача: для КАЖДОЙ бирки (#1, #2, ...) прочитай букву вершины (например, B1, A, D) или определи ребро, на котором стоит этот кружок, и верни ТОЛЬКО эти точки в массиве "points". Чёрные точки без бирок [#N] НЕ включай! Также определи тип многогранника и какое нижнее горизонтальное ребро находится на переднем плане ("AB" или "AD").`,
+    });
   } else {
     parts.push({
       text: 'Внимательно изучи этот стереометрический чертёж. Найди тип многогранника, какое ребро основания спереди (AB или AD), и определи ТОЛЬКО специально выделенные (цветные/отмеченные) точки, через которые нужно построить сечение. Не добавляй лишних точек!',
