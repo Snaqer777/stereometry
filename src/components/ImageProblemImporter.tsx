@@ -3,8 +3,8 @@ import { Camera, CheckCircle2, ImagePlus, KeyRound, Sparkles, Trash2, Wand2 } fr
 import { getSavedGeminiKey, parseWithAI, saveGeminiKey } from '../engine/aiParser';
 import { detectAndAnnotateColoredDots } from '../engine/imageDotDetector';
 import { BaseOrientation, POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra';
-import { ParseResult } from '../engine/textParser';
-import { GivenElement, PolyhedronType } from '../types/geometry';
+import { parseProblemTextLocal, ParseResult } from '../engine/textParser';
+import { GivenElement, PointSpec, PolyhedronType } from '../types/geometry';
 
 interface ImageProblemImporterProps {
   mode?: 'image_only' | 'text_and_image';
@@ -257,13 +257,98 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     await recognizeImageAuto(imageBase64, imageMimeType, detectedMarkersHint, extraProblemText);
   };
 
+  const handleApplyTextCondition = async () => {
+    // 1. If we ALREADY have recognized points on `stagedElements` (e.g. M and N from image),
+    // immediately merge any line/plane/parallel/perpendicular rules from `extraProblemText` locally in 0 ms!
+    const txt = extraProblemText.trim();
+    if (txt && stagedElements.length > 0) {
+      const localRes = parseProblemTextLocal(`${POLYHEDRA[currentPolyType].name}. ${txt}`);
+      if (
+        localRes.taskType === 'line_plane_intersection' ||
+        localRes.taskType === 'planes_intersection'
+      ) {
+        onApplyParsedProblem(currentPolyType, [], localRes.recognizedSummary.join('; '), undefined, {
+          ...localRes,
+          polyhedronType: currentPolyType,
+        });
+        setStatusMessage({
+          type: 'ok',
+          text: `Условие применено: ${localRes.recognizedSummary.join('; ')}`,
+        });
+        return;
+      }
+
+      // Build map of staged image points + polyhedron vertices
+      const knownSpecs = new Map<string, PointSpec>();
+      for (const v of poly.vertices) {
+        knownSpecs.set(v.id.toUpperCase(), { kind: 'vertex', vertexId: v.id });
+      }
+      for (const el of stagedElements) {
+        if (el.kind === 'edge_point') {
+          knownSpecs.set(el.label.toUpperCase(), {
+            kind: 'edge',
+            v1: el.v1,
+            v2: el.v2,
+            ratio: el.ratio,
+            label: el.label,
+          });
+        }
+      }
+
+      // Keep existing image points (stripping old line constraints so user can edit the text freely!)
+      const basePoints = stagedElements.filter(
+        (e) => e.kind === 'edge_point' || e.kind === 'vertex_point' || e.kind === 'face_point'
+      );
+      const addedConstraints: GivenElement[] = [];
+      for (const le of localRes.elements) {
+        if (
+          le.kind === 'parallel_edge' ||
+          le.kind === 'parallel_line' ||
+          le.kind === 'perpendicular_line' ||
+          le.kind === 'given_line'
+        ) {
+          addedConstraints.push(le);
+        }
+      }
+
+      if (addedConstraints.length > 0 && basePoints.length > 0) {
+        const merged = [...basePoints, ...addedConstraints];
+        setStagedElements(merged);
+        onApplyParsedProblem(
+          currentPolyType,
+          merged,
+          localRes.recognizedSummary.join('; '),
+          undefined,
+          {
+            polyhedronType: currentPolyType,
+            taskType: 'section',
+            elements: merged,
+            recognizedSummary: localRes.recognizedSummary,
+            warnings: [],
+          }
+        );
+        setStatusMessage({
+          type: 'ok',
+          text: `Готово! Объединены точки с чертежа (${basePoints.length}) и условие из текста (${localRes.recognizedSummary.join(', ')}).`,
+        });
+        return;
+      }
+    }
+
+    // 2. Otherwise run full AI vision + text recognition!
+    await handleAIRecognize();
+  };
+
   const addQuickEdgePoint = () => {
     const edge = poly.edges.find((e) => e.id === selectedEdgeId) || poly.edges[0];
     if (!edge) return;
     const labels = ['M', 'N', 'K', 'P', 'E', 'F'];
     const used = new Set(
       stagedElements.map((s) =>
-        s.kind !== 'parallel_edge' && s.kind !== 'parallel_line' && s.kind !== 'given_line'
+        s.kind !== 'parallel_edge' &&
+        s.kind !== 'parallel_line' &&
+        s.kind !== 'perpendicular_line' &&
+        s.kind !== 'given_line'
           ? s.label
           : ''
       )
@@ -336,7 +421,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
           <div className="pt-1 flex justify-end">
             <button
               type="button"
-              onClick={handleAIRecognize}
+              onClick={handleApplyTextCondition}
               disabled={isAnalyzing}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
             >

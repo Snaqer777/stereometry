@@ -42,6 +42,8 @@ const SYSTEM_INSTRUCTION = `Ты — высокоточный математич
    - Секущая плоскость ПАРАЛЛЕЛЬНА любой прямой, диагонали (например BD1, AC, B1C, MN) или ребру:
      { "kind": "parallel_line", "p1": <PointSpec>, "p2": <PointSpec>, "label": "BD1" }
      (если параллельна ДВУМ прямым или ПЛОСКОСТИ, например плоскости (AB1D1), передай ДВА объекта "parallel_line" для двух прямых этой плоскости!).
+   - Секущая плоскость ПЕРПЕНДИКУЛЯРНА прямой/диагонали/ребру (например B1D, AC, AA1):
+     { "kind": "perpendicular_line", "p1": <PointSpec>, "p2": <PointSpec>, "label": "B1D" }
    ОСОБО ВАЖНО ДЛЯ КОМБИНИРОВАННЫХ ЗАДАЧ (текст + чертёж):
    Если на чертеже отмечены 2 точки (например, M на A1D1 и N на B1C1), а в тексте написано «параллельно прямой BD1» — ты ОБЯЗАН вернуть в массиве "points" ОБЕ точки M, N И условие параллельности { "kind": "parallel_line", "p1": { "kind": "vertex", "vertexId": "B" }, "p2": { "kind": "vertex", "vertexId": "D1" }, "label": "BD1" }!
 
@@ -62,7 +64,9 @@ const SYSTEM_INSTRUCTION = `Ты — высокоточный математич
    - НАКЛОННЫЕ (косые под углом) рёбра — левое косое A1D1 и правое косое B1C1!
    НИКОГДА не путай горизонтальное ребро D1C1 с косым ребром B1C1! Если точка (например N) стоит на верхнем горизонтальном ребре между D1 и C1, обязательно пиши "v1": "D1", "v2": "C1"!
 3. Если цветным кружком выделена САМА ВЕРШИНА (например, A, D, B1), запиши { "kind": "vertex", "vertexId": "A" }. Обычные чёрные невыделенные вершины НЕ записывай!
-4. Поле "frontBottomEdge" для куба, параллелепипеда и четырёхугольной пирамиды: "AB" (спереди ребро AB) или "AD" (спереди ребро AD).
+4. ТОЧНОЕ РАССТОЯНИЕ ТОЧКИ ОТ БЛИЖАЙШЕЙ ВЕРШИНЫ ("ratio"):
+   Поле "ratio" (от 0.05 до 0.95) — доля расстояния ОТ "v1" К "v2"! Используй точные проценты из подсказки детектора маркеров: если точка N на ребре D1C1 стоит близко к правой вершине C1 (~25% от C1), то при "v1": "D1", "v2": "C1" её "ratio" = 0.75 (НЕ ставь 0.5, если точка визуально смещена к одной из вершин!).
+5. Поле "frontBottomEdge" для куба, параллелепипеда и четырёхугольной пирамиды: "AB" (спереди ребро AB) или "AD" (спереди ребро AD).
 
 Допустимые типы многогранников ("polyhedronType"):
 "cube", "parallelepiped", "tetrahedron", "quad_pyramid", "tri_prism", "hex_prism".
@@ -89,14 +93,20 @@ interface RawAIPointSpec {
 }
 
 interface RawAIPoint {
-  kind: 'vertex' | 'edge' | 'parallel_edge' | 'parallel_line' | 'given_line';
+  kind:
+    | 'vertex'
+    | 'edge'
+    | 'parallel_edge'
+    | 'parallel_line'
+    | 'perpendicular_line'
+    | 'given_line';
   vertexId?: string;
   label?: string;
   v1?: string;
   v2?: string;
   ratio?: number;
-  p1?: RawAIPointSpec;
-  p2?: RawAIPointSpec;
+  p1?: RawAIPointSpec | string;
+  p2?: RawAIPointSpec | string;
 }
 
 interface RawAIResponse {
@@ -119,21 +129,42 @@ interface RawAIResponse {
   notes?: string;
 }
 
-function normalizeRawPointSpec(raw: RawAIPointSpec | undefined, poly: PolyhedronDef): PointSpec | null {
+function normalizeRawPointSpec(
+  raw: RawAIPointSpec | string | undefined,
+  poly: PolyhedronDef,
+  knownPointsByLabel?: Map<string, PointSpec>
+): PointSpec | null {
   if (!raw) return null;
   const validVerts = new Set(poly.vertices.map((v) => v.id));
-  if (raw.kind === 'vertex' && raw.vertexId) {
+
+  // If AI passed a bare string like "B" or "D1" or "M"!
+  if (typeof raw === 'string') {
+    const clean = normalizeVertexToken(raw).toUpperCase();
+    if (validVerts.has(clean)) {
+      return { kind: 'vertex', vertexId: clean };
+    }
+    if (knownPointsByLabel?.has(clean)) {
+      return knownPointsByLabel.get(clean)!;
+    }
+    return null;
+  }
+
+  // If AI omitted `kind` or passed `vertexId` directly
+  if ((raw.kind === 'vertex' || (!raw.kind && raw.vertexId)) && raw.vertexId) {
     const vid = normalizeVertexToken(raw.vertexId).toUpperCase();
     if (validVerts.has(vid)) {
       return { kind: 'vertex', vertexId: vid };
     }
-  } else if (raw.kind === 'edge' && raw.v1 && raw.v2) {
+    if (knownPointsByLabel?.has(vid)) {
+      return knownPointsByLabel.get(vid)!;
+    }
+  } else if ((raw.kind === 'edge' || (!raw.kind && raw.v1 && raw.v2)) && raw.v1 && raw.v2) {
     const v1 = normalizeVertexToken(raw.v1).toUpperCase();
     const v2 = normalizeVertexToken(raw.v2).toUpperCase();
     const edge = findEdgeByVertices(poly, v1, v2);
     if (edge) {
-      const r = Math.max(0.08, Math.min(0.92, Number(raw.ratio ?? 0.5)));
-      const cleanR = Math.abs(r - 0.5) <= 0.05 ? 0.5 : r;
+      const r = Math.max(0.05, Math.min(0.95, Number(raw.ratio ?? 0.5)));
+      const cleanR = Math.abs(r - 0.5) <= 0.04 ? 0.5 : r;
       const lbl = raw.label ? normalizeVertexToken(raw.label).toUpperCase() : undefined;
       return { kind: 'edge', v1, v2, ratio: cleanR, label: lbl };
     }
@@ -225,21 +256,15 @@ function convertAIResponse(raw: RawAIResponse, problemText?: string): ParseResul
     }
   }
 
+  // Build lookup of known vertices + image-detected edge points FIRST so line specs can reference M, N, etc.
+  const knownByLabel = new Map<string, PointSpec>();
+  for (const v of poly.vertices) {
+    knownByLabel.set(v.id.toUpperCase(), { kind: 'vertex', vertexId: v.id });
+  }
+
+  // Pass 1: Extract vertex and edge points first!
   for (const pt of raw.points || []) {
-    if (pt.kind === 'given_line' && pt.p1 && pt.p2) {
-      const sp1 = normalizeRawPointSpec(pt.p1, poly);
-      const sp2 = normalizeRawPointSpec(pt.p2, poly);
-      if (sp1 && sp2) {
-        elements.push({
-          kind: 'given_line',
-          id: `ai-gl-${elements.length}`,
-          p1: sp1,
-          p2: sp2,
-          label: pt.label,
-        });
-        recognizedSummary.push(`Прямая ${pt.label || ''}`.trim());
-      }
-    } else if (pt.kind === 'vertex' && pt.vertexId) {
+    if (pt.kind === 'vertex' && pt.vertexId) {
       const vid = normalizeVertexToken(pt.vertexId).toUpperCase();
       if (validVerts.has(vid)) {
         const vObj = poly.vertices.find((v) => v.id === vid);
@@ -256,8 +281,8 @@ function convertAIResponse(raw: RawAIResponse, problemText?: string): ParseResul
       const v2 = normalizeVertexToken(pt.v2).toUpperCase();
       const edge = findEdgeByVertices(poly, v1, v2);
       if (edge) {
-        const ratio = Math.max(0.08, Math.min(0.92, Number(pt.ratio ?? 0.5)));
-        const cleanRatio = Math.abs(ratio - 0.5) <= 0.05 ? 0.5 : ratio;
+        const ratio = Math.max(0.05, Math.min(0.95, Number(pt.ratio ?? 0.5)));
+        const cleanRatio = Math.abs(ratio - 0.5) <= 0.03 ? 0.5 : +ratio.toFixed(2);
         const lbl = pt.label ? normalizeVertexToken(pt.label).toUpperCase() : `M${elements.length + 1}`;
         elements.push({
           kind: 'edge_point',
@@ -268,9 +293,84 @@ function convertAIResponse(raw: RawAIResponse, problemText?: string): ParseResul
           v2,
           ratio: cleanRatio,
         });
+        knownByLabel.set(lbl.toUpperCase(), {
+          kind: 'edge',
+          v1,
+          v2,
+          ratio: cleanRatio,
+          label: lbl,
+        });
         recognizedSummary.push(`Точка ${lbl} на ребре ${v1}${v2} (${Math.round(cleanRatio * 100)}%)`);
       } else {
         warnings.push(`Ребро ${v1}${v2} не найдено в выбранном многограннике.`);
+      }
+    }
+  }
+
+  // Helper to resolve a two-point line from ANY AI representation (p1+p2, v1+v2, or label="BD1")!
+  const resolveAILinePair = (pt: RawAIPoint): { sp1: PointSpec; sp2: PointSpec; lbl: string } | null => {
+    const sp1 = normalizeRawPointSpec(pt.p1, poly, knownByLabel);
+    const sp2 = normalizeRawPointSpec(pt.p2, poly, knownByLabel);
+    if (sp1 && sp2) {
+      return { sp1, sp2, lbl: pt.label || '' };
+    }
+    if (pt.v1 && pt.v2) {
+      const k1 = normalizeVertexToken(pt.v1).toUpperCase();
+      const k2 = normalizeVertexToken(pt.v2).toUpperCase();
+      if (knownByLabel.has(k1) && knownByLabel.has(k2) && k1 !== k2) {
+        return { sp1: knownByLabel.get(k1)!, sp2: knownByLabel.get(k2)!, lbl: pt.label || `${k1}${k2}` };
+      }
+    }
+    if (pt.label) {
+      const cleanLbl = normalizeVertexToken(pt.label).toUpperCase();
+      for (let s = 1; s < cleanLbl.length; s++) {
+        const left = cleanLbl.slice(0, s);
+        const right = cleanLbl.slice(s);
+        if (knownByLabel.has(left) && knownByLabel.has(right) && left !== right) {
+          return { sp1: knownByLabel.get(left)!, sp2: knownByLabel.get(right)!, lbl: `${left}${right}` };
+        }
+      }
+    }
+    return null;
+  };
+
+  // Pass 2: Extract line constraints (given_line, parallel_line, parallel_edge, perpendicular_line)!
+  for (const pt of raw.points || []) {
+    if (pt.kind === 'given_line') {
+      const pair = resolveAILinePair(pt);
+      if (pair) {
+        elements.unshift({
+          kind: 'given_line',
+          id: `ai-gl-${elements.length}`,
+          p1: pair.sp1,
+          p2: pair.sp2,
+          label: pair.lbl || undefined,
+        });
+        recognizedSummary.push(`Прямая ${pair.lbl}`.trim());
+      }
+    } else if (pt.kind === 'parallel_line') {
+      const pair = resolveAILinePair(pt);
+      if (pair) {
+        elements.push({
+          kind: 'parallel_line',
+          id: `ai-pl-${elements.length}`,
+          p1: pair.sp1,
+          p2: pair.sp2,
+          label: pair.lbl || undefined,
+        });
+        recognizedSummary.push(`Параллельно прямой ${pair.lbl}`.trim());
+      }
+    } else if (pt.kind === 'perpendicular_line') {
+      const pair = resolveAILinePair(pt);
+      if (pair) {
+        elements.push({
+          kind: 'perpendicular_line',
+          id: `ai-perp-${elements.length}`,
+          p1: pair.sp1,
+          p2: pair.sp2,
+          label: pair.lbl || undefined,
+        });
+        recognizedSummary.push(`Перпендикулярно прямой ${pair.lbl}`.trim());
       }
     } else if (pt.kind === 'parallel_edge' && pt.v1 && pt.v2) {
       const v1 = normalizeVertexToken(pt.v1).toUpperCase();
@@ -285,11 +385,115 @@ function convertAIResponse(raw: RawAIResponse, problemText?: string): ParseResul
           v2,
         });
         recognizedSummary.push(`Параллельно ребру ${v1}${v2}`);
+      } else {
+        const pair = resolveAILinePair(pt);
+        if (pair) {
+          elements.push({
+            kind: 'parallel_line',
+            id: `ai-par-diag-${elements.length}`,
+            p1: pair.sp1,
+            p2: pair.sp2,
+            label: pair.lbl || `${v1}${v2}`,
+          });
+          recognizedSummary.push(`Параллельно прямой ${v1}${v2}`);
+        }
       }
     }
   }
 
-  const dof = elements.reduce((acc, el) => acc + (el.kind === 'given_line' ? 2 : 1), 0);
+  // Pass 3: Guaranteed local-NLP merge when `problemText` is provided alongside the image!
+  if (localHint) {
+    if (localHint.taskType === 'line_plane_intersection' && localHint.linePlaneSpec) {
+      return {
+        ...localHint,
+        polyhedronType: polyType,
+        frontBottomEdge: raw.frontBottomEdge,
+      };
+    }
+    if (localHint.taskType === 'planes_intersection' && localHint.twoPlanesSpec) {
+      return {
+        ...localHint,
+        polyhedronType: polyType,
+        frontBottomEdge: raw.frontBottomEdge,
+      };
+    }
+
+    // Re-parse localHint against `polyType` if AI's polyhedronType differed from text's default!
+    const alignedLocal =
+      localHint.polyhedronType === polyType
+        ? localHint
+        : problemText
+        ? parseProblemTextLocal(`${POLYHEDRA[polyType].name}. ${problemText}`)
+        : localHint;
+
+    const hasAnyParallel = elements.some(
+      (e) => e.kind === 'parallel_edge' || e.kind === 'parallel_line'
+    );
+    const hasPerp = elements.some((e) => e.kind === 'perpendicular_line');
+    const hasGivenLine = elements.some((e) => e.kind === 'given_line');
+
+    for (const locEl of alignedLocal.elements) {
+      if ((locEl.kind === 'parallel_edge' || locEl.kind === 'parallel_line') && !hasAnyParallel) {
+        elements.push(locEl);
+        recognizedSummary.push(
+          locEl.kind === 'parallel_line'
+            ? `Параллельно прямой ${locEl.label || ''}`.trim()
+            : `Параллельно ребру ${locEl.v1}${locEl.v2}`
+        );
+      } else if (locEl.kind === 'perpendicular_line' && !hasPerp) {
+        elements.push(locEl);
+        recognizedSummary.push(`Перпендикулярно прямой ${locEl.label || ''}`.trim());
+      } else if (locEl.kind === 'given_line' && !hasGivenLine) {
+        elements.unshift(locEl);
+        recognizedSummary.push(`Прямая ${locEl.label || ''}`.trim());
+      } else if (
+        locEl.kind === 'vertex_point' &&
+        !elements.some((e) => e.kind === 'vertex_point' && e.vertexId === locEl.vertexId) &&
+        elements.reduce(
+          (a, e) => a + (e.kind === 'given_line' || e.kind === 'perpendicular_line' ? 2 : 1),
+          0
+        ) < 3
+      ) {
+        elements.push(locEl);
+        recognizedSummary.push(`Вершина ${locEl.label}`);
+      }
+    }
+
+    // Also support "параллельно прямой MK" / "через прямую MK" where M or K was detected ONLY on the image!
+    if (
+      !elements.some((e) => e.kind === 'parallel_edge' || e.kind === 'parallel_line') &&
+      problemText
+    ) {
+      const cleanTxt = problemText.replace(/₁/g, '1').replace(/_1/g, '1');
+      const pm =
+        /(?:параллельн[а-я]+|∥|\/\/)\s+(?:ребру\s+|прямой\s+|диагонали\s+|стороне\s+|отрезку\s+)?([A-Za-zА-Яа-я0-9]{2,4})\b/i.exec(
+          cleanTxt
+        );
+      if (pm) {
+        const rawTok = normalizeVertexToken(pm[1]).toUpperCase();
+        for (let s = 1; s < rawTok.length; s++) {
+          const left = rawTok.slice(0, s);
+          const right = rawTok.slice(s);
+          if (knownByLabel.has(left) && knownByLabel.has(right) && left !== right) {
+            elements.push({
+              kind: 'parallel_line',
+              id: `merged-par-${left}-${right}`,
+              p1: knownByLabel.get(left)!,
+              p2: knownByLabel.get(right)!,
+              label: `${left}${right}`,
+            });
+            recognizedSummary.push(`Параллельно прямой ${left}${right}`);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const dof = elements.reduce(
+    (acc, el) => acc + (el.kind === 'given_line' || el.kind === 'perpendicular_line' ? 2 : 1),
+    0
+  );
   if (dof < 3) {
     warnings.push('Распознано меньше 3 условий. Проверьте и при необходимости добавьте точку на чертеже.');
   }

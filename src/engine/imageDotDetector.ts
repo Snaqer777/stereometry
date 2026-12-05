@@ -181,46 +181,42 @@ export function detectAndAnnotateColoredDots(sourceCanvas: HTMLCanvasElement): {
     return 'цветной';
   };
 
-  // Helper: inspect dark wireframe pixels around (cx, cy) (radius 6..26px) to determine
-  // whether the black polyhedron edge passing through this dot is HORIZONTAL (~0°), VERTICAL (~90°), or SLANTED/OBLIQUE (~25°..65°)!
+  // Helper: inspect dark wireframe pixels around (cx, cy) to determine:
+  // 1) whether the black polyhedron edge passing through this dot is HORIZONTAL (~0°), VERTICAL (~90°), or SLANTED/OBLIQUE (~25°..65°);
+  // 2) trace the black edge segment in both directions up to its black vertex endpoints/corners to measure the EXACT visual ratio!
   const detectLocalEdgeOrientation = (cx: number, cy: number): string => {
+    const isDarkWireframeAt = (px: number, py: number): boolean => {
+      if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) return false;
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const idx4 = ((py + oy) * w + (px + ox)) * 4;
+          const pr = data[idx4];
+          const pg = data[idx4 + 1];
+          const pb = data[idx4 + 2];
+          // Dark wireframe pixel (low luminance, NOT colored marker pixel)
+          if (pr < 115 && pg < 115 && pb < 115 && Math.max(pr, pg, pb) - Math.min(pr, pg, pb) < 45) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
     let bestAngleDeg = -1;
     let bestScore = 0;
 
-    // Test candidate directions from 0° to 175° every 5°: count dark pixels along the line through (cx, cy) on BOTH sides!
-    for (let deg = 0; deg < 180; deg += 5) {
+    // Fine 2° angular sweep from 0° to 178°
+    for (let deg = 0; deg < 180; deg += 2) {
       const rad = (deg * Math.PI) / 180;
       const dx = Math.cos(rad);
       const dy = Math.sin(rad);
       let posHits = 0;
       let negHits = 0;
 
-      for (let r = 6; r <= 26; r++) {
-        for (const sign of [1, -1]) {
-          const px = Math.round(cx + sign * dx * r);
-          const py = Math.round(cy + sign * dy * r);
-          if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) continue;
-          // Check 3x3 tiny patch for 1px thin black line
-          let darkFound = false;
-          for (let oy = -1; oy <= 1 && !darkFound; oy++) {
-            for (let ox = -1; ox <= 1 && !darkFound; ox++) {
-              const idx4 = ((py + oy) * w + (px + ox)) * 4;
-              const pr = data[idx4];
-              const pg = data[idx4 + 1];
-              const pb = data[idx4 + 2];
-              // Dark wireframe pixel (low luminance, low saturation)
-              if (pr < 115 && pg < 115 && pb < 115) {
-                darkFound = true;
-              }
-            }
-          }
-          if (darkFound) {
-            if (sign > 0) posHits++;
-            else negHits++;
-          }
-        }
+      for (let r = 6; r <= 28; r++) {
+        if (isDarkWireframeAt(Math.round(cx + dx * r), Math.round(cy + dy * r))) posHits++;
+        if (isDarkWireframeAt(Math.round(cx - dx * r), Math.round(cy - dy * r))) negHits++;
       }
-      // Must continue on both sides of an interior edge point (or strongly on one side for a vertex)
       const total = posHits + negHits + Math.min(posHits, negHits);
       if (total > bestScore) {
         bestScore = total;
@@ -228,16 +224,65 @@ export function detectAndAnnotateColoredDots(sourceCanvas: HTMLCanvasElement): {
       }
     }
 
-    if (bestScore < 10 || bestAngleDeg < 0) {
+    if (bestScore < 12 || bestAngleDeg < 0) {
       return 'уточните ребро по подписям вершин';
     }
+
+    // Ray-walk along bestAngleDeg in -dir (left/top) and +dir (right/bottom) to find the exact segment endpoints!
+    const rad = (bestAngleDeg * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+
+    const walkEdgeRay = (sign: 1 | -1): number => {
+      let lastHitR = 5;
+      let consecutiveMisses = 0;
+      const maxRay = Math.max(w, h);
+      for (let r = 6; r < maxRay; r++) {
+        const px = Math.round(cx + sign * ux * r);
+        const py = Math.round(cy + sign * uy * r);
+        if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) break;
+        if (isDarkWireframeAt(px, py)) {
+          lastHitR = r;
+          consecutiveMisses = 0;
+        } else {
+          consecutiveMisses++;
+          if (consecutiveMisses >= 4) break;
+        }
+      }
+      return lastHitR;
+    };
+
+    const distPos = walkEdgeRay(1);
+    const distNeg = walkEdgeRay(-1);
+    // Ensure consistent ordering: from left-to-right (or top-to-bottom if vertical)
+    let ratioHint = '';
+    if (distPos + distNeg >= 30 && distPos >= 6 && distNeg >= 6) {
+      // Determine which end is left/top:
+      const pNegX = cx - ux * distNeg;
+      const pPosX = cx + ux * distPos;
+      const pNegY = cy - uy * distNeg;
+      const pPosY = cy + uy * distPos;
+
+      if (bestAngleDeg >= 76 && bestAngleDeg <= 104) {
+        // Vertical edge: measure from TOP vertex to BOTTOM vertex
+        const fromTop = pNegY < pPosY ? distNeg / (distNeg + distPos) : distPos / (distNeg + distPos);
+        const pctTop = Math.round(fromTop * 100);
+        ratioHint = `; точное положение на вертикальном ребре: ${pctTop}% от ВЕРХНЕЙ вершины к нижней (${100 - pctTop}% от нижней к верхней)`;
+      } else {
+        // Horizontal or slanted edge: measure from LEFT vertex to RIGHT vertex!
+        const fromLeft = pNegX < pPosX ? distNeg / (distNeg + distPos) : distPos / (distNeg + distPos);
+        const pctLeft = Math.round(fromLeft * 100);
+        ratioHint = `; точное положение на отрезке ребра: ${pctLeft}% расстояния от ЛЕВОГО конца ребра к ПРАВОМУ (${100 - pctLeft}% от правого к левому — используй именно эту долю для поля "ratio" с учётом того, какая вершина v1, а какая v2!)`;
+      }
+    }
+
     if (bestAngleDeg <= 14 || bestAngleDeg >= 166) {
-      return 'лежит строго на ГОРИЗОНТАЛЬНОМ ребре (0°, например A1B1, D1C1, AB или DC)';
+      return `лежит строго на ГОРИЗОНТАЛЬНОМ ребре (0°, например A1B1, D1C1, AB или DC)${ratioHint}`;
     }
     if (bestAngleDeg >= 76 && bestAngleDeg <= 104) {
-      return 'лежит строго на ВЕРТИКАЛЬНОМ боковом ребре (90°, например AA1, BB1, CC1 или DD1)';
+      return `лежит строго на ВЕРТИКАЛЬНОМ боковом ребре (90°, например AA1, BB1, CC1 или DD1)${ratioHint}`;
     }
-    return 'лежит на НАКЛОННОМ (косом) ребре, уходящем вглубь/вверх под углом (например A1D1, B1C1, AD, BC или ребро пирамиды)';
+    return `лежит на НАКЛОННОМ (косом) ребре, уходящем под углом (например A1D1, B1C1, AD, BC или ребро пирамиды)${ratioHint}`;
   };
 
   const outCanvas = document.createElement('canvas');

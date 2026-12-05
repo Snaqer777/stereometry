@@ -122,7 +122,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
     if (el.kind === 'edge_point' || el.kind === 'vertex_point') {
       usedLabels.add(formatLabel(el.label));
       usedLabels.add(el.label);
-    } else if (el.kind === 'given_line' || el.kind === 'parallel_line') {
+    } else if (el.kind === 'given_line' || el.kind === 'parallel_line' || el.kind === 'perpendicular_line') {
       if (el.p1.kind === 'edge' && el.p1.label) usedLabels.add(formatLabel(el.p1.label));
       if (el.p2.kind === 'edge' && el.p2.label) usedLabels.add(formatLabel(el.p2.label));
     }
@@ -192,6 +192,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
     refP1Label?: string;
     refP2Label?: string;
   }[] = [];
+  const perpNormals: { normal: Vec3; label: string }[] = [];
   const givenDescriptions: string[] = [];
 
   const evalSpecOnly = (spec: PointSpec): { pos: Vec3; label: string } | null => {
@@ -383,18 +384,55 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
         style: 'projection',
       });
       givenDescriptions.push(`секущая плоскость параллельна прямой ${lineLbl}`);
+    } else if (el.kind === 'perpendicular_line') {
+      const r1 = evalSpecOnly(el.p1);
+      const r2 = evalSpecOnly(el.p2);
+      if (!r1 || !r2 || samePoint(r1.pos, r2.pos)) continue;
+      const nVec = normalize(sub(r2.pos, r1.pos));
+      const lineLbl = el.label ? formatLabel(el.label) : `${r1.label}${r2.label}`;
+      perpNormals.push({ normal: nVec, label: lineLbl });
+      // Also push two orthogonal basis vectors of the plane perpendicular to nVec into parallelDirs
+      // so RULE 1B automatically draws perpendicular lines in faces!
+      const fallbackAxis = Math.abs(nVec.x) < 0.8 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+      const u1 = normalize(cross(nVec, fallbackAxis));
+      const u2 = normalize(cross(nVec, u1));
+      parallelDirs.push(
+        { dir: u1, label: `⊥ ${lineLbl}` },
+        { dir: u2, label: `⊥ ${lineLbl}` }
+      );
+      initialGivenLines.push({
+        id: `perp-ref-line-${lineLbl}-${initialGivenLines.length}`,
+        from: r1.pos,
+        to: r2.pos,
+        fromLabel: r1.label,
+        toLabel: r2.label,
+        style: 'projection',
+      });
+      givenDescriptions.push(`секущая плоскость перпендикулярна прямой ${lineLbl}`);
     }
   }
 
   const givenDescription = givenDescriptions.join('; ');
 
-  // 2. Determine the analytical section plane
+  // 2. Determine the analytical section plane (handling non-collinear triples, parallel lines, and perpendicular lines!)
   let sectionPlane: Plane | null = null;
-  if (knownPoints.length >= 3) {
-    sectionPlane = planeFromThreePoints(knownPoints[0].pos, knownPoints[1].pos, knownPoints[2].pos);
-  } else if (knownPoints.length === 2 && parallelDirs.length >= 1) {
+  if (perpNormals.length >= 1 && knownPoints.length >= 1) {
+    const n = perpNormals[0].normal;
+    sectionPlane = { n, d: -dot(n, knownPoints[0].pos) };
+  } else if (knownPoints.length >= 3) {
+    // Search all triples in case 4 points are given (e.g. 2 parallel lines = 4 points) and 3 might be checked
+    for (let i = 0; i < knownPoints.length && !sectionPlane; i++) {
+      for (let j = i + 1; j < knownPoints.length && !sectionPlane; j++) {
+        for (let k = j + 1; k < knownPoints.length && !sectionPlane; k++) {
+          sectionPlane = planeFromThreePoints(knownPoints[i].pos, knownPoints[j].pos, knownPoints[k].pos);
+        }
+      }
+    }
+  }
+  if (!sectionPlane && knownPoints.length >= 2 && parallelDirs.length >= 1) {
     sectionPlane = planeFromTwoPointsAndDir(knownPoints[0].pos, knownPoints[1].pos, parallelDirs[0].dir);
-  } else if (knownPoints.length === 1 && parallelDirs.length >= 2) {
+  }
+  if (!sectionPlane && knownPoints.length >= 1 && parallelDirs.length >= 2) {
     sectionPlane = planeFromPointAndTwoDirs(knownPoints[0].pos, parallelDirs[0].dir, parallelDirs[1].dir);
   }
 

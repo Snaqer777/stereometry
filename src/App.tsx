@@ -209,7 +209,10 @@ export function App() {
     const used = new Set<string>([
       ...polyhedron.vertices.map((v) => v.label),
       ...currentEls.map((el) =>
-        el.kind !== 'parallel_edge' && el.kind !== 'parallel_line' && el.kind !== 'given_line'
+        el.kind !== 'parallel_edge' &&
+        el.kind !== 'parallel_line' &&
+        el.kind !== 'perpendicular_line' &&
+        el.kind !== 'given_line'
           ? el.label
           : ''
       ),
@@ -1050,6 +1053,32 @@ export function App() {
                             </span>
                             <span className="text-xs font-semibold text-slate-800">
                               Задана прямая {lineTxt}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setElements((prev) => prev.filter((i) => i.id !== el.id))}
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    if (el.kind === 'perpendicular_line') {
+                      const lineTxt = el.label || 'прямой';
+                      return (
+                        <div
+                          key={el.id}
+                          className="flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50/60 p-2.5"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white">
+                              ⊥
+                            </span>
+                            <span className="text-xs font-semibold text-sky-950">
+                              Плоскость перпендикулярна прямой {lineTxt}
                             </span>
                           </div>
                           <button

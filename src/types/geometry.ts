@@ -118,6 +118,13 @@ export type GivenElement =
       label?: string; // e.g. "BD1", "AC", "MN"
     }
   | {
+      kind: 'perpendicular_line';
+      id: string;
+      p1: PointSpec;
+      p2: PointSpec;
+      label?: string; // e.g. "B1D", "AC", "AA1"
+    }
+  | {
       kind: 'given_line';
       id: string;
       p1: PointSpec;
