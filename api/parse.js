@@ -36,6 +36,10 @@ const SYSTEM_INSTRUCTION = `Ты — высокоточный математич
 }
 Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1). Кириллические буквы вершин переводи в латиницу (А -> A, В -> B, С -> C).`;
 
+export const config = {
+  maxDuration: 60,
+};
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -81,19 +85,22 @@ export default async function handler(req, res) {
 
     const candidateModels = [
       process.env.GEMINI_MODEL,
+      'gemini-3.8-flash-lite',
       'gemini-3.8-flash',
       'gemini-flash-latest',
-      'gemini-2.5-flash',
     ].filter(Boolean);
 
-    const requestBody = JSON.stringify({
-      system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        temperature: 0.0,
-        responseMimeType: 'application/json',
-      },
-    });
+    // Disable heavy chain-of-thought thinking budget so vision recognition finishes in ~1-2 seconds!
+    const buildRequestBody = (includeThinkingConfig) =>
+      JSON.stringify({
+        system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.0,
+          responseMimeType: 'application/json',
+          ...(includeThinkingConfig ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
+      });
 
     let upstream = null;
     let lastErrText = '';
@@ -104,11 +111,20 @@ export default async function handler(req, res) {
         modelName
       )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
-      const attempt = await fetch(url, {
+      let attempt = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: requestBody,
+        body: buildRequestBody(true),
       });
+
+      // If a model rejects `thinkingConfig` (400), immediately retry without it
+      if (attempt.status === 400) {
+        attempt = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: buildRequestBody(false),
+        });
+      }
 
       if (attempt.ok) {
         upstream = attempt;
