@@ -17,6 +17,14 @@ export type PolyhedronType =
   | 'tri_prism'
   | 'hex_prism';
 
+/**
+ * Three core 10th-grade stereometry construction task types:
+ * 1) `section` — cross-section of a polyhedron by a plane (given 3 points, or a line + point, or parallel edge)
+ * 2) `line_plane_intersection` — point of intersection of a line PQ with a plane (face or custom 3-point plane)
+ * 3) `planes_intersection` — line of intersection of two planes (alpha & beta)
+ */
+export type TaskType = 'section' | 'line_plane_intersection' | 'planes_intersection';
+
 export interface PolyhedronVertex {
   id: string;
   label: string;
@@ -52,7 +60,25 @@ export interface PolyhedronDef {
 }
 
 /**
- * How a user specifies an initial point or direction for the section plane
+ * A geometric point reference inside a task specification
+ */
+export type PointSpec =
+  | {
+      kind: 'vertex';
+      vertexId: string;
+      label?: string;
+    }
+  | {
+      kind: 'edge';
+      v1: string;
+      v2: string;
+      ratio: number; // 0..1 from v1 to v2
+      label?: string;
+    };
+
+/**
+ * How a user or parser specifies given elements for a section plane
+ * (including "given line + point" via `given_line`!)
  */
 export type GivenElement =
   | {
@@ -83,7 +109,31 @@ export type GivenElement =
       edgeId: string;
       v1: string;
       v2: string;
+    }
+  | {
+      kind: 'given_line';
+      id: string;
+      p1: PointSpec;
+      p2: PointSpec;
+      label?: string; // e.g. "AC" or "MN"
     };
+
+/**
+ * Extra specification when taskType === 'line_plane_intersection' or 'planes_intersection'
+ */
+export interface LinePlaneTaskSpec {
+  lineP1: PointSpec;
+  lineP2: PointSpec;
+  planePoints: PointSpec[]; // 3 or more points defining the target plane (e.g. face [A, B, C] or [M, N, K])
+  planeLabel?: string; // e.g. "(ABC)" or "(MNK)"
+}
+
+export interface TwoPlanesTaskSpec {
+  plane1Points: PointSpec[];
+  plane1Label?: string;
+  plane2Points: PointSpec[];
+  plane2Label?: string;
+}
 
 export interface ConstructedPoint {
   id: string;
@@ -91,6 +141,7 @@ export interface ConstructedPoint {
   pos: Vec3;
   isGiven: boolean;
   isAuxiliary: boolean; // true if outside the polyhedron (trace point on extended edge)
+  isResultTarget?: boolean; // true when this point IS the final answer (e.g. X = line ∩ plane)!
   onFaces: string[]; // face IDs whose planes contain this point
   onEdge?: string; // edge ID if on an edge (or its extension)
   isStrictlyOnPolyhedron: boolean;
@@ -103,7 +154,14 @@ export interface AuxiliaryLine {
   fromLabel?: string;
   toLabel?: string;
   faceId?: string; // face plane in which this line is drawn
-  style: 'extension' | 'trace' | 'projection';
+  style: 'extension' | 'trace' | 'projection' | 'given_line' | 'result_line';
+}
+
+export interface AuxiliaryPolygon {
+  id: string;
+  points: Vec3[];
+  color: 'indigo' | 'emerald' | 'amber';
+  label?: string;
 }
 
 export interface SectionSegment {
@@ -113,6 +171,7 @@ export interface SectionSegment {
   p1: Vec3;
   p2: Vec3;
   faceId: string;
+  colorStyle?: 'primary' | 'secondary' | 'result';
 }
 
 export interface ConstructionStep {
@@ -123,23 +182,27 @@ export interface ConstructionStep {
   addedPoints: ConstructedPoint[];
   addedAuxLines: AuxiliaryLine[];
   addedSectionSegments: SectionSegment[];
+  addedPolygons?: AuxiliaryPolygon[];
   highlightFaces?: string[];
   isFinalStep?: boolean;
 }
 
 export interface SectionResult {
   success: boolean;
+  taskType?: TaskType;
+  resultBadgeText?: string; // Custom badge in top bar, e.g. "Точка пересечения: X" or "Линия пересечения: PQ"
   error?: string;
   polyhedron: PolyhedronDef;
   givenDescription: string;
   planeNormal?: Vec3;
   planeD?: number;
   allPoints: ConstructedPoint[];
-  sectionPolygon: ConstructedPoint[]; // ordered vertices of the final cross-section polygon
+  sectionPolygon: ConstructedPoint[]; // ordered vertices of the final cross-section polygon (when taskType='section')
+  extraPolygons?: AuxiliaryPolygon[];
   sectionSegments: SectionSegment[];
   auxLines: AuxiliaryLine[];
   steps: ConstructionStep[];
-  polygonTypeName: string; // "треугольник", "четырёхугольник", "пятиугольник", "шестиугольник"
+  polygonTypeName: string; // "треугольник", "четырёхугольник", etc. or result summary
 }
 
 export interface ProblemPreset {
@@ -149,5 +212,8 @@ export interface ProblemPreset {
   difficulty: 'Базовый' | 'Средний' | 'Продвинутый';
   problemText: string;
   polyhedronType: PolyhedronType;
+  taskType?: TaskType;
   elements: GivenElement[];
+  linePlaneSpec?: LinePlaneTaskSpec;
+  twoPlanesSpec?: TwoPlanesTaskSpec;
 }

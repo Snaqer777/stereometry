@@ -3,6 +3,7 @@ import {
   ConstructedPoint,
   ConstructionStep,
   GivenElement,
+  PointSpec,
   PolyhedronDef,
   PolyhedronFace,
   SectionResult,
@@ -118,9 +119,12 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
 
   const usedLabels = new Set<string>(poly.vertices.map((v) => v.label));
   for (const el of elements) {
-    if (el.kind !== 'parallel_edge') {
+    if (el.kind === 'edge_point' || el.kind === 'vertex_point') {
       usedLabels.add(formatLabel(el.label));
       usedLabels.add(el.label);
+    } else if (el.kind === 'given_line') {
+      if (el.p1.kind === 'edge' && el.p1.label) usedLabels.add(formatLabel(el.p1.label));
+      if (el.p2.kind === 'edge' && el.p2.label) usedLabels.add(formatLabel(el.p2.label));
     }
   }
 
@@ -178,10 +182,73 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
 
   // 1. Convert GivenElements into initial points & direction vectors
   const knownPoints: ConstructedPoint[] = [];
+  const initialGivenLines: AuxiliaryLine[] = [];
   const parallelDirs: { dir: Vec3; label: string; edgeId: string }[] = [];
   const givenDescriptions: string[] = [];
 
+  const resolvePointSpec = (spec: PointSpec, fallbackName: string): ConstructedPoint | null => {
+    if (spec.kind === 'vertex') {
+      const v = poly.vertices.find((vx) => vx.id === spec.vertexId);
+      if (!v) return null;
+      const existing = knownPoints.find((kp) => samePoint(kp.pos, v.pos));
+      if (existing) return existing;
+      const pt: ConstructedPoint = {
+        id: `pt-${v.id}`,
+        label: v.label,
+        pos: v.pos,
+        isGiven: true,
+        isAuxiliary: false,
+        onFaces: getFacePlanesContaining(v.pos),
+        isStrictlyOnPolyhedron: true,
+      };
+      knownPoints.push(pt);
+      return pt;
+    } else {
+      const p1 = vMap.get(spec.v1);
+      const p2 = vMap.get(spec.v2);
+      if (!p1 || !p2) return null;
+      const pos = lerp(p1, p2, spec.ratio);
+      const existing = knownPoints.find((kp) => samePoint(kp.pos, pos));
+      if (existing) return existing;
+      const matchingV = findMatchingPolyVertex(pos);
+      const lbl = matchingV ? matchingV.label : formatLabel(spec.label || fallbackName);
+      usedLabels.add(lbl);
+      const edge = poly.edges.find(
+        (e) => (e.v1 === spec.v1 && e.v2 === spec.v2) || (e.v1 === spec.v2 && e.v2 === spec.v1)
+      );
+      const pt: ConstructedPoint = {
+        id: `pt-${lbl}-${knownPoints.length}`,
+        label: lbl,
+        pos,
+        isGiven: true,
+        isAuxiliary: false,
+        onFaces: getFacePlanesContaining(pos),
+        onEdge: edge?.id,
+        isStrictlyOnPolyhedron: true,
+      };
+      knownPoints.push(pt);
+      return pt;
+    }
+  };
+
   for (const el of elements) {
+    if (el.kind === 'given_line') {
+      const pt1 = resolvePointSpec(el.p1, 'M');
+      const pt2 = resolvePointSpec(el.p2, 'N');
+      if (pt1 && pt2 && !samePoint(pt1.pos, pt2.pos)) {
+        const lineName = el.label ? formatLabel(el.label) : `${pt1.label}${pt2.label}`;
+        initialGivenLines.push({
+          id: `given-line-${pt1.label}-${pt2.label}`,
+          from: pt1.pos,
+          to: pt2.pos,
+          fromLabel: pt1.label,
+          toLabel: pt2.label,
+          style: 'given_line',
+        });
+        givenDescriptions.push(`прямая ${lineName}`);
+      }
+      continue;
+    }
     if (el.kind === 'vertex_point') {
       const v = poly.vertices.find((vx) => vx.id === el.vertexId);
       if (!v) continue;
@@ -390,15 +457,19 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
   };
 
   // Step 1: Initial condition
+  const hasExplicitLine = initialGivenLines.length > 0;
   steps.push({
     stepNumber: 1,
-    title: 'Исходные данные задачи',
-    ruleBadge: 'Дано',
-    explanation: `Отметим на чертеже ${poly.genitiveName} заданные элементы секущей плоскости α: ${givenDescription}.`,
+    title: hasExplicitLine ? 'Задание плоскости прямой и точкой' : 'Исходные данные задачи',
+    ruleBadge: hasExplicitLine ? 'Аксиома (прямая и точка)' : 'Дано',
+    explanation: hasExplicitLine
+      ? `По следствию из аксиом стереометрии через прямую и не лежащую на ней точку проходит единственная плоскость. Отметим на чертеже ${poly.genitiveName} заданные элементы секущей плоскости α: ${givenDescription}.`
+      : `Отметим на чертеже ${poly.genitiveName} заданные элементы секущей плоскости α: ${givenDescription}.`,
     addedPoints: [...knownPoints],
-    addedAuxLines: [],
+    addedAuxLines: [...initialGivenLines],
     addedSectionSegments: [],
   });
+  auxLines.push(...initialGivenLines);
 
   // Helper to get or register a point in `allPoints`
   const getOrAddPoint = (

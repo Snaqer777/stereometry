@@ -1,4 +1,12 @@
-import { GivenElement, PolyhedronType } from '../types/geometry';
+import {
+  GivenElement,
+  LinePlaneTaskSpec,
+  PointSpec,
+  PolyhedronDef,
+  PolyhedronType,
+  TaskType,
+  TwoPlanesTaskSpec,
+} from '../types/geometry';
 import { findEdgeByVertices, POLYHEDRA } from './polyhedra';
 import { normalizeVertexToken, ParseResult } from './textParser';
 
@@ -58,8 +66,8 @@ const SYSTEM_INSTRUCTION = `Ты — высокоточный математич
 }
 Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1). Кириллические буквы вершин переводи в латиницу (А -> A, В -> B, С -> C).`;
 
-interface RawAIPoint {
-  kind: 'vertex' | 'edge' | 'parallel_edge';
+interface RawAIPointSpec {
+  kind: 'vertex' | 'edge';
   vertexId?: string;
   label?: string;
   v1?: string;
@@ -67,11 +75,57 @@ interface RawAIPoint {
   ratio?: number;
 }
 
+interface RawAIPoint {
+  kind: 'vertex' | 'edge' | 'parallel_edge' | 'given_line';
+  vertexId?: string;
+  label?: string;
+  v1?: string;
+  v2?: string;
+  ratio?: number;
+  p1?: RawAIPointSpec;
+  p2?: RawAIPointSpec;
+}
+
 interface RawAIResponse {
   polyhedronType?: PolyhedronType;
+  taskType?: TaskType;
   frontBottomEdge?: 'AB' | 'AD' | 'BC' | 'CD' | 'other';
   points?: RawAIPoint[];
+  linePlaneSpec?: {
+    lineP1?: RawAIPointSpec;
+    lineP2?: RawAIPointSpec;
+    planePoints?: RawAIPointSpec[];
+    planeLabel?: string;
+  };
+  twoPlanesSpec?: {
+    plane1Points?: RawAIPointSpec[];
+    plane1Label?: string;
+    plane2Points?: RawAIPointSpec[];
+    plane2Label?: string;
+  };
   notes?: string;
+}
+
+function normalizeRawPointSpec(raw: RawAIPointSpec | undefined, poly: PolyhedronDef): PointSpec | null {
+  if (!raw) return null;
+  const validVerts = new Set(poly.vertices.map((v) => v.id));
+  if (raw.kind === 'vertex' && raw.vertexId) {
+    const vid = normalizeVertexToken(raw.vertexId).toUpperCase();
+    if (validVerts.has(vid)) {
+      return { kind: 'vertex', vertexId: vid };
+    }
+  } else if (raw.kind === 'edge' && raw.v1 && raw.v2) {
+    const v1 = normalizeVertexToken(raw.v1).toUpperCase();
+    const v2 = normalizeVertexToken(raw.v2).toUpperCase();
+    const edge = findEdgeByVertices(poly, v1, v2);
+    if (edge) {
+      const r = Math.max(0.08, Math.min(0.92, Number(raw.ratio ?? 0.5)));
+      const cleanR = Math.abs(r - 0.5) <= 0.05 ? 0.5 : r;
+      const lbl = raw.label ? normalizeVertexToken(raw.label).toUpperCase() : undefined;
+      return { kind: 'edge', v1, v2, ratio: cleanR, label: lbl };
+    }
+  }
+  return null;
 }
 
 function convertAIResponse(raw: RawAIResponse): ParseResult {
@@ -96,8 +150,76 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
     recognizedSummary.push(raw.notes);
   }
 
+  // Handle line-plane intersection task
+  if (raw.taskType === 'line_plane_intersection' && raw.linePlaneSpec) {
+    const lp1 = normalizeRawPointSpec(raw.linePlaneSpec.lineP1, poly);
+    const lp2 = normalizeRawPointSpec(raw.linePlaneSpec.lineP2, poly);
+    const pPts = (raw.linePlaneSpec.planePoints || [])
+      .map((p) => normalizeRawPointSpec(p, poly))
+      .filter((x): x is PointSpec => Boolean(x));
+
+    if (lp1 && lp2 && pPts.length >= 3) {
+      const linePlaneSpec: LinePlaneTaskSpec = {
+        lineP1: lp1,
+        lineP2: lp2,
+        planePoints: pPts,
+        planeLabel: raw.linePlaneSpec.planeLabel,
+      };
+      return {
+        polyhedronType: polyType,
+        taskType: 'line_plane_intersection',
+        elements: [],
+        linePlaneSpec,
+        recognizedSummary,
+        warnings,
+        frontBottomEdge: raw.frontBottomEdge,
+      };
+    }
+  }
+
+  // Handle two-planes intersection task
+  if (raw.taskType === 'planes_intersection' && raw.twoPlanesSpec) {
+    const p1Pts = (raw.twoPlanesSpec.plane1Points || [])
+      .map((p) => normalizeRawPointSpec(p, poly))
+      .filter((x): x is PointSpec => Boolean(x));
+    const p2Pts = (raw.twoPlanesSpec.plane2Points || [])
+      .map((p) => normalizeRawPointSpec(p, poly))
+      .filter((x): x is PointSpec => Boolean(x));
+
+    if (p1Pts.length >= 3 && p2Pts.length >= 3) {
+      const twoPlanesSpec: TwoPlanesTaskSpec = {
+        plane1Points: p1Pts,
+        plane1Label: raw.twoPlanesSpec.plane1Label,
+        plane2Points: p2Pts,
+        plane2Label: raw.twoPlanesSpec.plane2Label,
+      };
+      return {
+        polyhedronType: polyType,
+        taskType: 'planes_intersection',
+        elements: [],
+        twoPlanesSpec,
+        recognizedSummary,
+        warnings,
+        frontBottomEdge: raw.frontBottomEdge,
+      };
+    }
+  }
+
   for (const pt of raw.points || []) {
-    if (pt.kind === 'vertex' && pt.vertexId) {
+    if (pt.kind === 'given_line' && pt.p1 && pt.p2) {
+      const sp1 = normalizeRawPointSpec(pt.p1, poly);
+      const sp2 = normalizeRawPointSpec(pt.p2, poly);
+      if (sp1 && sp2) {
+        elements.push({
+          kind: 'given_line',
+          id: `ai-gl-${elements.length}`,
+          p1: sp1,
+          p2: sp2,
+          label: pt.label,
+        });
+        recognizedSummary.push(`Прямая ${pt.label || ''}`.trim());
+      }
+    } else if (pt.kind === 'vertex' && pt.vertexId) {
       const vid = normalizeVertexToken(pt.vertexId).toUpperCase();
       if (validVerts.has(vid)) {
         const vObj = poly.vertices.find((v) => v.id === vid);
@@ -115,7 +237,6 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
       const edge = findEdgeByVertices(poly, v1, v2);
       if (edge) {
         const ratio = Math.max(0.08, Math.min(0.92, Number(pt.ratio ?? 0.5)));
-        // Snap close to 0.5 if AI says ~0.47..0.53
         const cleanRatio = Math.abs(ratio - 0.5) <= 0.05 ? 0.5 : ratio;
         const lbl = pt.label ? normalizeVertexToken(pt.label).toUpperCase() : `M${elements.length + 1}`;
         elements.push({
@@ -148,12 +269,14 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
     }
   }
 
-  if (elements.length < 3) {
+  const dof = elements.reduce((acc, el) => acc + (el.kind === 'given_line' ? 2 : 1), 0);
+  if (dof < 3) {
     warnings.push('Распознано меньше 3 условий. Проверьте и при необходимости добавьте точку на чертеже.');
   }
 
   return {
     polyhedronType: polyType,
+    taskType: 'section',
     elements,
     recognizedSummary,
     warnings,
