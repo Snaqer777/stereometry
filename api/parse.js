@@ -1,31 +1,42 @@
 // Serverless function for Vercel (/api/parse).
 // Keeps GEMINI_API_KEY strictly on the server — never exposed to the browser!
 
-const SYSTEM_INSTRUCTION = `Ты — математический парсер стереометрических задач 10 класса на построение сечений многогранников.
+const SYSTEM_INSTRUCTION = `Ты — высокоточный математический и визуальный парсер стереометрических задач 10 класса на построение сечений многогранников.
 Твоя задача — перевести текст условия задачи ИЛИ изображение готового чертежа в строгий JSON.
+
+КРИТИЧЕСКИ ВАЖНЫЕ ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЙ ЧЕРТЕЖЕЙ:
+1. Внимательно смотри на ВСЕ точки и кружки на чертеже!
+2. Часто на готовых чертежах все вершины многогранника подписаны буквами с обычными ЧЁРНЫМИ точками, а ТОЧКИ СЕЧЕНИЯ (обычно ровно 3 штуки) ВЫДЕЛЕНЫ ОСОБЫМ ЦВЕТОМ (розовым, красным, малиновым, синим, зелёным, оранжевым), либо полым кружком, либо увеличенным маркером!
+3. Если цветным кружком (например, розовым/красным) выделена САМА ВЕРШИНА многогранника (например, A, D, B1), обязательно запиши её как { "kind": "vertex", "vertexId": "A" }! Обычные чёрные невыделенные вершины каркаса записывать НЕ НАДО!
+4. Если точка отмечена на середине или внутри ребра (с отдельной буквой M, N, K, P, E, F или просто цветной точкой без буквы на ребре), запиши её как { "kind": "edge", "label": "...", "v1": "...", "v2": "...", "ratio": ... }, оценив визуально долю расстояния от v1 к v2 (0.5 — середина, 0.33 — ближе к v1, 0.67 — ближе к v2).
+5. СТРОГО ЗАПРЕЩЕНО выдумывать или добавлять точки, которых нет среди выделенных точек сечения на картинке! Если выделены ровно 3 точки (например, вершины A, D и B1), верни РОВНО эти 3 точки!
+6. Определи ориентацию чертежа ("frontBottomEdge") для куба, параллелепипеда и четырёхугольной пирамиды: какое горизонтальное ребро нижнего основания находится СПЕРЕДИ на переднем плане (ближе к зрителю, нарисовано сплошной линией внизу спереди):
+   - "AB" (слева спереди A, справа спереди B, а D и C сзади)
+   - "AD" (слева спереди A, справа спереди D, а B и C сзади — очень частый вариант на русских чертежах!)
+   - "BC" или "CD" или "other".
 
 Допустимые типы многогранников (поле "polyhedronType"):
 - "cube": Куб ABCDA1B1C1D1 (нижнее основание ABCD, верхнее A1B1C1D1, боковые ребра AA1, BB1, CC1, DD1)
 - "parallelepiped": Прямоугольный параллелепипед ABCDA1B1C1D1
-- "tetrahedron": Тетраэдр / треугольная пирамида DABC (основание ABC, вершина D). Если на чертеже вершина S (SABC), замени S на D!
-- "quad_pyramid": Четырёхугольная пирамида SABCD (основание ABCD, вершина S). Если вершина P или M, сопоставь её с S!
+- "tetrahedron": Тетраэдр / треугольная пирамида DABC (основание ABC, вершина D). Если на чертеже вершина S (SABC) или P (PABC), замени верхушку на D!
+- "quad_pyramid": Четырёхугольная пирамида SABCD (основание ABCD, вершина S). Если вершина P или M, замени верхушку на S!
 - "tri_prism": Треугольная призма ABCA1B1C1
 - "hex_prism": Правильная шестиугольная призма ABCDEFA1B1C1D1E1F1
 
 Верни ТОЛЬКО валидный JSON следующей структуры (без markdown-обёрток):
 {
   "polyhedronType": "cube" | "parallelepiped" | "tetrahedron" | "quad_pyramid" | "tri_prism" | "hex_prism",
+  "frontBottomEdge": "AB" | "AD" | "BC" | "CD" | "other",
   "points": [
-    { "kind": "vertex", "vertexId": "D1" },
+    { "kind": "vertex", "vertexId": "A" },
     { "kind": "edge", "label": "M", "v1": "A", "v2": "A1", "ratio": 0.5 },
     { "kind": "parallel_edge", "v1": "B", "v2": "C" }
   ],
-  "notes": "Краткое пояснение, что распознано на русском языке"
+  "notes": "Краткое пояснение, какие именно выделенные точки распознаны"
 }
-Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1).`;
+Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1). Кириллические буквы вершин переводи в латиницу (А -> A, В -> B, С -> C).`;
 
 export default async function handler(req, res) {
-  // Optional CORS headers so even GitHub Pages frontend could call this Vercel backend if desired
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -55,7 +66,7 @@ export default async function handler(req, res) {
       parts.push({ text: `Условие задачи: ${problemText.trim()}` });
     } else {
       parts.push({
-        text: 'Распознай многогранник и отмеченные точки сечения на этом чертеже (задача на построение сечения 10 класс).',
+        text: 'Внимательно изучи этот стереометрический чертёж. Найди тип многогранника, какое ребро основания спереди (AB или AD), и определи ТОЛЬКО специально выделенные (цветные/отмеченные) точки, через которые нужно построить сечение. Не добавляй лишних точек!',
       });
     }
 
@@ -68,8 +79,6 @@ export default async function handler(req, res) {
       });
     }
 
-    // Try the configured model first, with automatic fallback across latest flash aliases
-    // so future Google model deprecations never break the site!
     const candidateModels = [
       process.env.GEMINI_MODEL,
       'gemini-3.8-flash',
@@ -81,7 +90,7 @@ export default async function handler(req, res) {
       system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
       contents: [{ role: 'user', parts }],
       generationConfig: {
-        temperature: 0.1,
+        temperature: 0.0,
         responseMimeType: 'application/json',
       },
     });
@@ -108,7 +117,6 @@ export default async function handler(req, res) {
 
       lastStatus = attempt.status;
       lastErrText = await attempt.text().catch(() => '');
-      // Only retry next model on 404 (model deprecated / not found)
       if (attempt.status !== 404) {
         break;
       }

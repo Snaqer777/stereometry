@@ -23,28 +23,40 @@ export function saveGeminiKey(key: string): void {
   }
 }
 
-const SYSTEM_INSTRUCTION = `Ты — математический парсер стереометрических задач 10 класса на построение сечений многогранников.
+const SYSTEM_INSTRUCTION = `Ты — высокоточный математический и визуальный парсер стереометрических задач 10 класса на построение сечений многогранников.
 Твоя задача — перевести текст условия задачи ИЛИ изображение готового чертежа в строгий JSON.
+
+КРИТИЧЕСКИ ВАЖНЫЕ ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЙ ЧЕРТЕЖЕЙ:
+1. Внимательно смотри на ВСЕ точки и кружки на чертеже!
+2. Часто на готовых чертежах все вершины многогранника подписаны буквами с обычными ЧЁРНЫМИ точками, а ТОЧКИ СЕЧЕНИЯ (обычно ровно 3 штуки) ВЫДЕЛЕНЫ ОСОБЫМ ЦВЕТОМ (розовым, красным, малиновым, синим, зелёным, оранжевым), либо полым кружком, либо увеличенным маркером!
+3. Если цветным кружком (например, розовым/красным) выделена САМА ВЕРШИНА многогранника (например, A, D, B1), обязательно запиши её как { "kind": "vertex", "vertexId": "A" }! Обычные чёрные невыделенные вершины каркаса записывать НЕ НАДО!
+4. Если точка отмечена на середине или внутри ребра (с отдельной буквой M, N, K, P, E, F или просто цветной точкой без буквы на ребре), запиши её как { "kind": "edge", "label": "...", "v1": "...", "v2": "...", "ratio": ... }, оценив визуально долю расстояния от v1 к v2 (0.5 — середина, 0.33 — ближе к v1, 0.67 — ближе к v2).
+5. СТРОГО ЗАПРЕЩЕНО выдумывать или добавлять точки, которых нет среди выделенных точек сечения на картинке! Если выделены ровно 3 точки (например, вершины A, D и B1), верни РОВНО эти 3 точки!
+6. Определи ориентацию чертежа ("frontBottomEdge") для куба, параллелепипеда и четырёхугольной пирамиды: какое горизонтальное ребро нижнего основания находится СПЕРЕДИ на переднем плане (ближе к зрителю, нарисовано сплошной линией внизу спереди):
+   - "AB" (слева спереди A, справа спереди B, а D и C сзади)
+   - "AD" (слева спереди A, справа спереди D, а B и C сзади — очень частый вариант на русских чертежах!)
+   - "BC" или "CD" или "other".
 
 Допустимые типы многогранников (поле "polyhedronType"):
 - "cube": Куб ABCDA1B1C1D1 (нижнее основание ABCD, верхнее A1B1C1D1, боковые ребра AA1, BB1, CC1, DD1)
 - "parallelepiped": Прямоугольный параллелепипед ABCDA1B1C1D1
-- "tetrahedron": Тетраэдр / треугольная пирамида DABC (основание ABC, вершина D). Если на чертеже вершина S (SABC), замени S на D!
-- "quad_pyramid": Четырёхугольная пирамида SABCD (основание ABCD, вершина S). Если вершина P или M, сопоставь её с S!
+- "tetrahedron": Тетраэдр / треугольная пирамида DABC (основание ABC, вершина D). Если на чертеже вершина S (SABC) или P (PABC), замени верхушку на D!
+- "quad_pyramid": Четырёхугольная пирамида SABCD (основание ABCD, вершина S). Если вершина P или M, замени верхушку на S!
 - "tri_prism": Треугольная призма ABCA1B1C1
 - "hex_prism": Правильная шестиугольная призма ABCDEFA1B1C1D1E1F1
 
 Верни ТОЛЬКО валидный JSON следующей структуры (без markdown-обёрток):
 {
   "polyhedronType": "cube" | "parallelepiped" | "tetrahedron" | "quad_pyramid" | "tri_prism" | "hex_prism",
+  "frontBottomEdge": "AB" | "AD" | "BC" | "CD" | "other",
   "points": [
-    { "kind": "vertex", "vertexId": "D1" },
+    { "kind": "vertex", "vertexId": "A" },
     { "kind": "edge", "label": "M", "v1": "A", "v2": "A1", "ratio": 0.5 },
     { "kind": "parallel_edge", "v1": "B", "v2": "C" }
   ],
-  "notes": "Краткое пояснение, что распознано на русском языке"
+  "notes": "Краткое пояснение, какие именно выделенные точки распознаны"
 }
-Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1).`;
+Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1). Кириллические буквы вершин переводи в латиницу (А -> A, В -> B, С -> C).`;
 
 interface RawAIPoint {
   kind: 'vertex' | 'edge' | 'parallel_edge';
@@ -57,6 +69,7 @@ interface RawAIPoint {
 
 interface RawAIResponse {
   polyhedronType?: PolyhedronType;
+  frontBottomEdge?: 'AB' | 'AD' | 'BC' | 'CD' | 'other';
   points?: RawAIPoint[];
   notes?: string;
 }
@@ -87,13 +100,14 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
     if (pt.kind === 'vertex' && pt.vertexId) {
       const vid = normalizeVertexToken(pt.vertexId).toUpperCase();
       if (validVerts.has(vid)) {
+        const vObj = poly.vertices.find((v) => v.id === vid);
         elements.push({
           kind: 'vertex_point',
           id: `ai-vp-${vid}-${elements.length}`,
-          label: vid,
+          label: vObj ? vObj.label : vid,
           vertexId: vid,
         });
-        recognizedSummary.push(`Вершина ${vid}`);
+        recognizedSummary.push(`Вершина ${vObj ? vObj.label : vid}`);
       }
     } else if (pt.kind === 'edge' && pt.v1 && pt.v2) {
       const v1 = normalizeVertexToken(pt.v1).toUpperCase();
@@ -101,6 +115,8 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
       const edge = findEdgeByVertices(poly, v1, v2);
       if (edge) {
         const ratio = Math.max(0.08, Math.min(0.92, Number(pt.ratio ?? 0.5)));
+        // Snap close to 0.5 if AI says ~0.47..0.53
+        const cleanRatio = Math.abs(ratio - 0.5) <= 0.05 ? 0.5 : ratio;
         const lbl = pt.label ? normalizeVertexToken(pt.label).toUpperCase() : `M${elements.length + 1}`;
         elements.push({
           kind: 'edge_point',
@@ -109,9 +125,9 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
           edgeId: edge.id,
           v1,
           v2,
-          ratio,
+          ratio: cleanRatio,
         });
-        recognizedSummary.push(`Точка ${lbl} на ребре ${v1}${v2} (${Math.round(ratio * 100)}%)`);
+        recognizedSummary.push(`Точка ${lbl} на ребре ${v1}${v2} (${Math.round(cleanRatio * 100)}%)`);
       } else {
         warnings.push(`Ребро ${v1}${v2} не найдено в выбранном многограннике.`);
       }
@@ -141,14 +157,10 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
     elements,
     recognizedSummary,
     warnings,
+    frontBottomEdge: raw.frontBottomEdge,
   };
 }
 
-/**
- * First tries the secure backend proxy `/api/parse` (Vercel Serverless Function where GEMINI_API_KEY
- * is stored privately on the server). If `/api/parse` is not available (e.g. static GitHub Pages or local dev),
- * falls back to client-side `apiKey` if provided.
- */
 export async function parseWithAI(params: {
   apiKey?: string;
   problemText?: string;
@@ -179,16 +191,13 @@ export async function parseWithAI(params: {
       return convertAIResponse(parsedJson);
     }
 
-    // If server returned a structured JSON error
     if (!serverRes.ok && contentType.includes('application/json')) {
       const errObj = await serverRes.json().catch(() => null);
       if (errObj?.error === 'UPSTREAM_ERROR' || errObj?.error === 'EMPTY_AI_RESPONSE') {
         throw new Error(errObj.message || 'Ошибка ИИ на сервере.');
       }
-      // If SERVER_KEY_NOT_CONFIGURED (503) or 404, fall through to optional local key fallback
     }
   } catch (e) {
-    // Re-throw real upstream errors, ignore network/404 when running on static host
     if (e instanceof Error && e.message.startsWith('Ошибка Gemini API')) {
       throw e;
     }
@@ -207,7 +216,7 @@ export async function parseWithAI(params: {
     parts.push({ text: `Условие задачи: ${problemText.trim()}` });
   } else {
     parts.push({
-      text: 'Распознай многогранник и отмеченные точки сечения на этом чертеже (задача на построение сечения 10 класс).',
+      text: 'Внимательно изучи этот стереометрический чертёж. Найди тип многогранника, какое ребро основания спереди (AB или AD), и определи ТОЛЬКО специально выделенные (цветные/отмеченные) точки, через которые нужно построить сечение. Не добавляй лишних точек!',
     });
   }
 
@@ -225,7 +234,7 @@ export async function parseWithAI(params: {
     system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
     contents: [{ role: 'user', parts }],
     generationConfig: {
-      temperature: 0.1,
+      temperature: 0.0,
       responseMimeType: 'application/json',
     },
   });

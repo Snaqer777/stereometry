@@ -1,18 +1,29 @@
 import React, { useRef, useState } from 'react';
 import { Camera, CheckCircle2, ImagePlus, KeyRound, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { getSavedGeminiKey, parseWithAI, saveGeminiKey } from '../engine/aiParser';
-import { POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra';
+import { BaseOrientation, POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra';
 import { GivenElement, PolyhedronType } from '../types/geometry';
 
 interface ImageProblemImporterProps {
   currentPolyType: PolyhedronType;
+  baseOrientation: BaseOrientation;
   onSelectPolyType: (t: PolyhedronType) => void;
-  onApplyParsedProblem: (polyType: PolyhedronType, elements: GivenElement[], summary?: string) => void;
+  onChangeOrientation: (o: BaseOrientation) => void;
+  onClearElements: () => void;
+  onApplyParsedProblem: (
+    polyType: PolyhedronType,
+    elements: GivenElement[],
+    summary?: string,
+    orientation?: BaseOrientation
+  ) => void;
 }
 
 export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
   currentPolyType,
+  baseOrientation,
   onSelectPolyType,
+  onChangeOrientation,
+  onClearElements,
   onApplyParsedProblem,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -25,7 +36,6 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
 
-  // Quick manual edge-point builder right next to the photo (works 100% offline/free!)
   const poly = POLYHEDRA[currentPolyType];
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>(poly.edges[0]?.id || '');
   const [selectedRatio, setSelectedRatio] = useState<number>(0.5);
@@ -38,16 +48,73 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     processFile(file);
   };
 
+  const recognizeImageAuto = async (b64: string, mime: string) => {
+    setIsAnalyzing(true);
+    setStatusMessage({
+      type: 'ok',
+      text: 'Анализируем загруженный чертёж и выделенные точки...',
+    });
+    try {
+      const parsed = await parseWithAI({
+        apiKey,
+        imageBase64: b64,
+        imageMimeType: mime,
+      });
+      const detectedOrientation: BaseOrientation | undefined =
+        parsed.frontBottomEdge === 'AD' || parsed.frontBottomEdge === 'BC'
+          ? 'AD_front'
+          : parsed.frontBottomEdge === 'AB' || parsed.frontBottomEdge === 'CD'
+          ? 'AB_front'
+          : undefined;
+
+      onApplyParsedProblem(
+        parsed.polyhedronType,
+        parsed.elements,
+        parsed.recognizedSummary.join('; '),
+        detectedOrientation
+      );
+      setStagedElements(parsed.elements);
+      setStatusMessage({
+        type: 'ok',
+        text: `Готово! Фигура: ${POLYHEDRA[parsed.polyhedronType].name}. Распознано точек: ${
+          parsed.elements.length
+        } (${parsed.elements.map((el) => (el.kind === 'parallel_edge' ? `∥ ${el.v1}${el.v2}` : el.label)).join(', ')}).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Не удалось распознать изображение.';
+      if (msg.startsWith('NEEDS_KEY:')) {
+        setStatusMessage({
+          type: 'warn',
+          text: 'Выберите точки с вашего фото кликом на чертеже справа (или укажите ключ Gemini API для авто-распознавания).',
+        });
+      } else {
+        setStatusMessage({
+          type: 'err',
+          text: msg,
+        });
+      }
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
   const processFile = (file: File) => {
-    setStatusMessage(null);
-    setImageMimeType(file.type || 'image/jpeg');
+    const mime = file.type || 'image/jpeg';
+    setImageMimeType(mime);
+    // Immediately clear old preset points so stale points never mix with the uploaded drawing!
+    setStagedElements([]);
+    onClearElements();
+
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = reader.result as string;
       setImagePreviewUrl(dataUrl);
       const commaIdx = dataUrl.indexOf(',');
       if (commaIdx !== -1) {
-        setImageBase64(dataUrl.slice(commaIdx + 1));
+        const b64 = dataUrl.slice(commaIdx + 1);
+        setImageBase64(b64);
+        // Automatically trigger AI recognition right upon upload!
+        void recognizeImageAuto(b64, mime);
       }
     };
     reader.readAsDataURL(file);
@@ -69,44 +136,10 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
 
   const handleAIRecognize = async () => {
     if (!imageBase64) return;
-    setIsAnalyzing(true);
-    setStatusMessage(null);
-    try {
-      if (apiKey.trim()) {
-        saveGeminiKey(apiKey);
-      }
-      const parsed = await parseWithAI({
-        apiKey,
-        imageBase64,
-        imageMimeType,
-      });
-      onApplyParsedProblem(
-        parsed.polyhedronType,
-        parsed.elements,
-        parsed.recognizedSummary.join('; ')
-      );
-      setStagedElements(parsed.elements);
-      setStatusMessage({
-        type: 'ok',
-        text: `Чертеж распознан (${POLYHEDRA[parsed.polyhedronType].name})! Проверьте точки на интерактивном чертеже справа.`,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Не удалось распознать изображение.';
-      if (msg.startsWith('NEEDS_KEY:')) {
-        setShowKeyInput(true);
-        setStatusMessage({
-          type: 'warn',
-          text: msg.replace('NEEDS_KEY: ', ''),
-        });
-      } else {
-        setStatusMessage({
-          type: 'err',
-          text: msg,
-        });
-      }
-    } finally {
-      setIsAnalyzing(false);
+    if (apiKey.trim()) {
+      saveGeminiKey(apiKey);
     }
+    await recognizeImageAuto(imageBase64, imageMimeType);
   };
 
   const addQuickEdgePoint = () => {
@@ -171,7 +204,11 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
               Загрузите фото или скриншот готового чертежа
             </div>
             <p className="max-w-xs text-xs text-slate-500">
-              Нажмите для выбора файла или просто нажмите <kbd className="rounded bg-white px-1.5 py-0.5 border border-slate-200 font-mono text-[11px]">Ctrl+V</kbd>, чтобы вставить скриншот из задачника (например, Рабиновича)
+              Нажмите для выбора файла или нажмите{' '}
+              <kbd className="rounded bg-white px-1.5 py-0.5 border border-slate-200 font-mono text-[11px]">
+                Ctrl+V
+              </kbd>
+              , чтобы вставить скриншот — ИИ сразу распознает выделенные точки!
             </p>
           </div>
         ) : (
@@ -189,7 +226,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
                   setImageBase64(null);
                   setStatusMessage(null);
                 }}
-                className="absolute right-2 top-2 rounded-lg bg-slate-900/75 p-1.5 text-white hover:bg-red-600 transition"
+                className="absolute right-2 top-2 rounded-lg bg-slate-900/75 p-1.5 text-white hover:bg-red-600 transition cursor-pointer"
                 title="Удалить изображение"
               >
                 <Trash2 className="h-4 w-4" />
@@ -204,7 +241,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="h-4 w-4" />
-                {isAnalyzing ? 'Распознаём чертеж...' : 'Распознать точки через ИИ'}
+                {isAnalyzing ? 'Распознаём чертеж...' : 'Распознать точки заново'}
               </button>
               <button
                 type="button"
@@ -218,7 +255,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
                 type="button"
                 onClick={() => setShowKeyInput((v) => !v)}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
-                title="Настроить бесплатный ключ Gemini API"
+                title="Свой резервный ключ Gemini API"
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 API-ключ
@@ -228,14 +265,13 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
         )}
       </div>
 
-      {/* Optional API key box */}
       {showKeyInput && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2 text-xs">
-          <div className="font-semibold text-amber-900 flex items-center justify-between">
-            <span>Ключ Google Gemini API (опционально для автораспознавания фото)</span>
+          <div className="font-semibold text-amber-900">
+            Резервный ключ Google Gemini API (опционально)
           </div>
           <p className="text-amber-800/90 leading-relaxed">
-            Бесплатный ключ создается за 30 секунд в Google AI Studio (aistudio.google.com) и хранится только в вашем браузере. Без ключа вы можете просто перенести 3 точки с загруженного фото на чертеж ниже!
+            Если серверный ключ уже настроен на Vercel, это поле оставляйте пустым.
           </p>
           <div className="flex gap-2">
             <input
@@ -253,7 +289,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
               onClick={() => setShowKeyInput(false)}
               className="rounded-lg bg-amber-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-900 cursor-pointer"
             >
-              Сохранить
+              ОК
             </button>
           </div>
         </div>
@@ -273,36 +309,52 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
         </div>
       )}
 
-      {/* Side-by-side manual transfer helper (works 100% free without AI keys!) */}
+      {/* Side-by-side manual adjustment & orientation switcher */}
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
           <Wand2 className="h-4 w-4 text-indigo-600" />
-          Быстрый перенос с вашего чертежа (без ИИ и без ключей):
+          Проверка фигуры, раскладки вершин и ручная правка:
         </div>
 
-        <div className="space-y-2">
-          <label className="block text-[11px] font-medium text-slate-600">1. Какая фигура на вашем чертеже?</label>
-          <select
-            value={currentPolyType}
-            onChange={(e) => {
-              const nextType = e.target.value as PolyhedronType;
-              onSelectPolyType(nextType);
-              setStagedElements([]);
-              setSelectedEdgeId(POLYHEDRA[nextType].edges[0]?.id || '');
-              setSelectedVertexId(POLYHEDRA[nextType].vertices[0]?.id || '');
-            }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
-          >
-            {POLYHEDRON_LIST.map((p) => (
-              <option key={p.type} value={p.type}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-600">Фигура:</label>
+            <select
+              value={currentPolyType}
+              onChange={(e) => {
+                const nextType = e.target.value as PolyhedronType;
+                onSelectPolyType(nextType);
+                setStagedElements([]);
+                setSelectedEdgeId(POLYHEDRA[nextType].edges[0]?.id || '');
+                setSelectedVertexId(POLYHEDRA[nextType].vertices[0]?.id || '');
+              }}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+            >
+              {POLYHEDRON_LIST.map((p) => (
+                <option key={p.type} value={p.type}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        <div className="text-[11px] text-slate-600 leading-relaxed">
-          2. <strong>Кликните прямо по нужным рёбрам или вершинам</strong> на интерактивном чертеже справа, глядя на ваше загруженное фото, — либо добавьте точки из списка:
+          {(currentPolyType === 'cube' ||
+            currentPolyType === 'parallelepiped' ||
+            currentPolyType === 'quad_pyramid') && (
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                Переднее ребро на чертеже:
+              </label>
+              <select
+                value={baseOrientation}
+                onChange={(e) => onChangeOrientation(e.target.value as BaseOrientation)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+              >
+                <option value="AB_front">Спереди ребро AB (D сзади)</option>
+                <option value="AD_front">Спереди ребро AD (B сзади)</option>
+              </select>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -366,7 +418,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
 
         <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium">
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          Сечение и школьное описание строятся мгновенно после выбора 3 точек!
+          Любую точку можно подправить или добавить кликом прямо на чертеже справа!
         </div>
       </div>
     </div>

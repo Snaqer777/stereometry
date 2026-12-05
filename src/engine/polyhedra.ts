@@ -250,6 +250,48 @@ export const POLYHEDRON_LIST: PolyhedronDef[] = [
   POLYHEDRA.hex_prism,
 ];
 
+export type BaseOrientation = 'AB_front' | 'AD_front';
+
+export function getOrientedPolyhedron(
+  type: PolyhedronType,
+  orientation: BaseOrientation = 'AB_front'
+): PolyhedronDef {
+  const base = POLYHEDRA[type];
+  if (
+    orientation !== 'AD_front' ||
+    (type !== 'cube' && type !== 'parallelepiped' && type !== 'quad_pyramid')
+  ) {
+    return base;
+  }
+
+  // Remap positions of base ABCD (and A1B1C1D1 if present) so that:
+  // Front-left = A, Front-right = D, Back-right = C, Back-left = B!
+  // Notice: in base `POLYHEDRA`, Front-left = A, Front-right = B, Back-right = C, Back-left = D.
+  // So swapping coordinates of B <-> D (and B1 <-> D1) makes front edge AD, back-left B, back-right C!
+  const basePos = new Map(base.vertices.map((v) => [v.id, v.pos]));
+  const swapMap: Record<string, string> = {
+    B: 'D',
+    D: 'B',
+    B1: 'D1',
+    D1: 'B1',
+  };
+
+  const swappedVertices: PolyhedronVertex[] = base.vertices.map((v) => ({
+    ...v,
+    pos: basePos.get(swapMap[v.id] || v.id)!,
+  }));
+
+  return buildPolyhedron(
+    base.type,
+    base.name,
+    base.genitiveName,
+    base.shortDesc,
+    swappedVertices,
+    base.faces.map((f) => ({ id: f.id, label: f.label, vertices: [...f.vertices] })),
+    base.defaultCamera
+  );
+}
+
 export function findEdgeByVertices(poly: PolyhedronDef, u: string, v: string): PolyhedronEdge | undefined {
   return poly.edges.find((e) => (e.v1 === u && e.v2 === v) || (e.v1 === v && e.v2 === u));
 }

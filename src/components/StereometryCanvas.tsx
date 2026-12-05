@@ -37,18 +37,18 @@ function projectPoint(
   elevation: number
 ): { x: number; y: number; depth: number; viewDir: Vec3 } {
   if (mode === 'textbook_oblique') {
-    // Classic Russian textbook (Atanasyan) cabinet/cavalier projection:
-    // +X goes right, +Y goes up, +Z comes forward-left at 45 deg (so -Z goes up-right)
-    const alpha = Math.PI / 4.2; // ~43 degrees
-    const k = 0.44;
+    // Classic Russian textbook (Atanasyan / Rabinovich) cabinet projection:
+    // +X goes right, +Y goes up, -Z (back) goes up-and-right at ~38 deg!
+    const alpha = Math.PI / 4.6;
+    const k = 0.42;
     const x2d = p.x - k * p.z * Math.cos(alpha);
     const y2d = -(p.y - k * p.z * Math.sin(alpha));
-    // View direction vector (pointing from scene toward viewer in 3D so dot(normal, viewDir) > 0 => front face!)
-    // Let's compute exact view vector of this orthographic/oblique projection:
-    // A point at (dx, dy, dz) projects to (0, 0) when dx = k*dz*cos(a) and dy = k*dz*sin(a), with dz > 0 closer to viewer:
+    // Exact orthographic view ray direction (so front/back dashed edges match textbook 100%):
+    // Points along (+k*cos(alpha), +k*sin(alpha), -1) project to same (x2d, y2d), and larger Z is closer to viewer,
+    // therefore vector pointing toward viewer is (-k*cos(alpha), -k*sin(alpha), +1)!
     const viewDir = {
-      x: k * Math.cos(alpha),
-      y: k * Math.sin(alpha),
+      x: -k * Math.cos(alpha),
+      y: -k * Math.sin(alpha),
       z: 1,
     };
     const len = length(viewDir);
@@ -550,11 +550,19 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
           );
         })}
 
-        {/* Constructed Section Segments (solid on front face, dashed on hidden face!) */}
+        {/* Constructed Section Segments (solid if visible on ANY incident front face, dashed otherwise) */}
         {visibleData.segments.map((seg) => {
           const a = sceneLayout.toScreen(seg.p1);
           const b = sceneLayout.toScreen(seg.p2);
-          const isFront = sceneLayout.frontFaces.has(seg.faceId);
+          // Check if segment lies on an edge or face that is front-facing
+          const isFront =
+            sceneLayout.frontFaces.has(seg.faceId) ||
+            polyhedron.faces.some((f) => {
+              if (!sceneLayout.frontFaces.has(f.id)) return false;
+              const hasP1 = f.vertices.some((vid) => vid === seg.p1Label || polyhedron.vertices.find((v) => v.id === vid)?.label === seg.p1Label);
+              const hasP2 = f.vertices.some((vid) => vid === seg.p2Label || polyhedron.vertices.find((v) => v.id === vid)?.label === seg.p2Label);
+              return hasP1 && hasP2;
+            });
           return (
             <line
               key={seg.id}
