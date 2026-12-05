@@ -125,7 +125,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
     if (!sectionResult.success || sectionResult.steps.length === 0) {
       return {
         points: sectionResult.allPoints,
-        auxLines: [] as AuxiliaryLine[],
+        auxLines: sectionResult.auxLines,
         segments: [] as SectionSegment[],
         extraPolygons: [] as AuxiliaryPolygon[],
         highlightFaces: new Set<string>(),
@@ -622,18 +622,38 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
             );
           }
           if (aux.style === 'projection') {
+            const midX = (a.x + b.x) * 0.5;
+            const midY = (a.y + b.y) * 0.5;
             return (
-              <line
-                key={aux.id}
-                x1={a.x}
-                y1={a.y}
-                x2={b.x}
-                y2={b.y}
-                stroke="#0284c7"
-                strokeWidth="1.9"
-                strokeDasharray="6 4"
-                strokeLinecap="round"
-              />
+              <g key={aux.id}>
+                <line
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke="#0284c7"
+                  strokeWidth="2.3"
+                  strokeDasharray="7 4"
+                  strokeLinecap="round"
+                />
+                {aux.id.startsWith('par-ref-line-') && aux.fromLabel && aux.toLabel && (
+                  <text
+                    x={midX + 10}
+                    y={midY - 8}
+                    fontSize="12"
+                    fontWeight="700"
+                    fontFamily="Georgia, 'Times New Roman', serif"
+                    fontStyle="italic"
+                    fill="#0369a1"
+                    stroke="#ffffff"
+                    strokeWidth="3.5"
+                    paintOrder="stroke"
+                  >
+                    ∥ {aux.fromLabel}
+                    {aux.toLabel}
+                  </text>
+                )}
+              </g>
             );
           }
           return (

@@ -351,6 +351,14 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
         refP1Label: v1L,
         refP2Label: v2L,
       });
+      initialGivenLines.push({
+        id: `par-ref-line-${v1L}${v2L}-${initialGivenLines.length}`,
+        from: p1,
+        to: p2,
+        fromLabel: v1L,
+        toLabel: v2L,
+        style: 'projection',
+      });
       givenDescriptions.push(`секущая плоскость параллельна ребру ${v1L}${v2L}`);
     } else if (el.kind === 'parallel_line') {
       const r1 = evalSpecOnly(el.p1);
@@ -405,7 +413,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
       allPoints: knownPoints,
       sectionPolygon: [],
       sectionSegments: [],
-      auxLines: [],
+      auxLines: initialGivenLines,
       steps: [],
       polygonTypeName: '',
     };
@@ -544,7 +552,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
       label,
       pos,
       isGiven: false,
-      isAuxiliary: isAuxiliary && !strictlyOn,
+      isAuxiliary, // True for both external trace points AND internal auxiliary points (like E = MN ∩ B₁D₁)!
       onFaces: getFacePlanesContaining(pos),
       onEdge: preferredEdgeId ?? findEdgeContainingSegmentPoint(pos),
       isStrictlyOnPolyhedron: strictlyOn,
@@ -756,95 +764,155 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
         }
       }
 
-      // RULE 1C: Auxiliary plane through given parallel line (e.g. space diagonal BD1) and a known section segment (e.g. MN)!
-      // When the parallel line is NOT parallel to any face (like BD1), in 10th-grade stereometry we pass an auxiliary plane β
-      // containing the reference line (e.g. BB1D1D), intersect a known line of α (e.g. MN) with β at point O,
-      // and in plane β draw through O a line parallel to BD1 until it hits an edge/diagonal of the polyhedron!
-      if (!progressMade) {
+      // RULE 1C: Auxiliary plane through given parallel line (e.g. space diagonal BD1) and a known section line!
+      // Searches ALL pairs of known points (not just the first two) and prioritizes intersection points O inside/near the polyhedron!
+      if (!progressMade && allPoints.length >= 2) {
+        interface AuxParCandidate {
+          oPos: Vec3;
+          hitPos: Vec3;
+          edgeId: string;
+          v3Label: string;
+          aPt: ConstructedPoint;
+          bPt: ConstructedPoint;
+          pd: (typeof parallelDirs)[number];
+          score: number; // smaller = cleaner textbook construction (prefer O inside polyhedron!)
+        }
+        const candidates: AuxParCandidate[] = [];
+        const pCenter = centroid(poly.vertices.map((v) => v.pos));
+
         for (const pd of parallelDirs) {
           if (!pd.refP1 || !pd.refP2) continue;
-          // Try forming auxiliary plane β containing (pd.refP1, pd.refP2) and a vertical/base edge (like BB1 or DD1) or another vertex so β cuts the polyhedron cleanly
           const candidateThirdVerts = poly.vertices.filter(
             (v) => !samePoint(v.pos, pd.refP1!) && !samePoint(v.pos, pd.refP2!)
           );
           for (const v3 of candidateThirdVerts) {
             const auxPl = planeFromThreePoints(pd.refP1, pd.refP2, v3.pos);
             if (!auxPl) continue;
-            // Find any 2 already-known points (e.g. M and N) whose line intersects auxPl
-            if (allPoints.length < 2) continue;
-            const aPt = allPoints[0];
-            const bPt = allPoints.find((p) => dist(p.pos, aPt.pos) > 1e-3);
-            if (!bPt) continue;
 
-            // Intersect line (aPt, bPt) with auxPl: n . (aPt + t*(bPt - aPt)) + d = 0
-            const ab = sub(bPt.pos, aPt.pos);
-            const denom = dot(auxPl.n, ab);
-            if (Math.abs(denom) < 1e-4) continue;
-            const tHit = -(dot(auxPl.n, aPt.pos) + auxPl.d) / denom;
-            const oPos = add(aPt.pos, scale(ab, tHit));
+            for (let i = 0; i < allPoints.length; i++) {
+              for (let j = i + 1; j < allPoints.length; j++) {
+                const aPt = allPoints[i];
+                const bPt = allPoints[j];
+                if (dist(aPt.pos, bPt.pos) < 1e-3) continue;
 
-            // Now line L through oPos with direction pd.dir lies in BOTH α and auxPl!
-            // Does L hit any polyhedron edge at a NEW point on the polyhedron?
-            for (const edge of poly.edges) {
-              const e1 = vMap.get(edge.v1)!;
-              const e2 = vMap.get(edge.v2)!;
-              // Check if edge lies in auxPl or intersects L
-              if (
-                Math.abs(signedDistToPlane(auxPl, e1)) > 1e-3 ||
-                Math.abs(signedDistToPlane(auxPl, e2)) > 1e-3
-              ) {
-                continue;
+                const ab = sub(bPt.pos, aPt.pos);
+                const denom = dot(auxPl.n, ab);
+                if (Math.abs(denom) < 1e-4) continue;
+                const tHit = -(dot(auxPl.n, aPt.pos) + auxPl.d) / denom;
+                const oPos = add(aPt.pos, scale(ab, tHit));
+                if (dist(oPos, pCenter) > 6.5) continue;
+
+                for (const edge of poly.edges) {
+                  const e1 = vMap.get(edge.v1)!;
+                  const e2 = vMap.get(edge.v2)!;
+                  if (
+                    Math.abs(signedDistToPlane(auxPl, e1)) > 1e-3 ||
+                    Math.abs(signedDistToPlane(auxPl, e2)) > 1e-3
+                  ) {
+                    continue;
+                  }
+                  const inter = intersectCoplanarLines(oPos, add(oPos, pd.dir), e1, e2);
+                  if (!inter || inter.s < -1e-3 || inter.s > 1 + 1e-3) continue;
+                  if (allPoints.some((kp) => samePoint(kp.pos, inter.point, 1e-3))) continue;
+
+                  const insideBonus = tHit >= -0.05 && tHit <= 1.05 ? 0 : 10;
+                  candidates.push({
+                    oPos,
+                    hitPos: inter.point,
+                    edgeId: edge.id,
+                    v3Label: v3.label,
+                    aPt,
+                    bPt,
+                    pd,
+                    score: insideBonus + dist(oPos, pCenter),
+                  });
+                }
               }
-              const inter = intersectCoplanarLines(oPos, add(oPos, pd.dir), e1, e2);
-              if (!inter || inter.s < -1e-3 || inter.s > 1 + 1e-3) continue;
-              if (allPoints.some((kp) => samePoint(kp.pos, inter.point, 1e-3))) continue;
-
-              // Found a clean textbook auxiliary-plane construction!
-              const { point: oPt } = getOrAddPoint(oPos, true);
-              const { point: newEdgePt } = getOrAddPoint(inter.point, false, edge.id);
-              const stepAux: AuxiliaryLine[] = [];
-              if (!samePoint(oPt.pos, aPt.pos) && !samePoint(oPt.pos, bPt.pos)) {
-                const a1: AuxiliaryLine = {
-                  id: `aux-par-1-${steps.length}`,
-                  from: aPt.pos,
-                  to: oPt.pos,
-                  fromLabel: aPt.label,
-                  toLabel: oPt.label,
-                  style: 'trace',
-                };
-                auxLines.push(a1);
-                stepAux.push(a1);
-              }
-              const a2: AuxiliaryLine = {
-                id: `aux-par-2-${steps.length}`,
-                from: oPt.pos,
-                to: newEdgePt.pos,
-                fromLabel: oPt.label,
-                toLabel: newEdgePt.label,
-                style: 'projection',
-              };
-              auxLines.push(a2);
-              stepAux.push(a2);
-
-              const eV1L = vLabelMap.get(edge.v1) || edge.v1;
-              const eV2L = vLabelMap.get(edge.v2) || edge.v2;
-              const auxPlaneName = `(${pd.refP1Label || ''}${pd.refP2Label || ''}${v3.label})`;
-
-              steps.push({
-                stepNumber: steps.length + 1,
-                title: `Построение точки ${newEdgePt.label} через вспомогательную плоскость параллельно ${pd.label}`,
-                ruleBadge: 'Признак / свойство параллельности прямой и плоскости',
-                explanation: `Рассмотрим вспомогательную плоскость ${auxPlaneName}, содержащую данную прямую ${pd.label} и ребро ${eV1L}${eV2L}. Прямая ${aPt.label}${bPt.label} пересекает эту плоскость в точке ${oPt.label}. Так как секущая плоскость α параллельна прямой ${pd.label}, линия пересечения плоскостей α и ${auxPlaneName} проходит через точку ${oPt.label} параллельно ${pd.label} и пересекает ребро ${eV1L}${eV2L} в точке ${newEdgePt.label}.`,
-                addedPoints: oPt.id === newEdgePt.id ? [newEdgePt] : [oPt, newEdgePt],
-                addedAuxLines: stepAux,
-                addedSectionSegments: [],
-              });
-              progressMade = true;
-              break;
             }
-            if (progressMade) break;
           }
-          if (progressMade) break;
+        }
+
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => a.score - b.score);
+          const best = candidates[0];
+          const { point: oPt } = getOrAddPoint(best.oPos, true);
+          const { point: newEdgePt } = getOrAddPoint(best.hitPos, false, best.edgeId);
+          const stepAux: AuxiliaryLine[] = [];
+
+          // Draw diagonal/trace of auxiliary plane in the face containing (aPt, bPt) if applicable!
+          const sharedFaceId = best.aPt.onFaces.find((fid) => best.bPt.onFaces.includes(fid));
+          if (sharedFaceId && best.pd.refP1 && best.pd.refP2) {
+            const fmShared = faceMetaById.get(sharedFaceId);
+            if (fmShared) {
+              // Find two vertices of fmShared that lie in auxPl (e.g. B1 and D1 in top face!)
+              const auxPl = planeFromThreePoints(
+                best.pd.refP1,
+                best.pd.refP2,
+                poly.vertices.find((v) => v.label === best.v3Label)!.pos
+              );
+              if (auxPl) {
+                const faceVertsInAux = fmShared.face.vertices.filter(
+                  (vid) => Math.abs(signedDistToPlane(auxPl, vMap.get(vid)!)) < 1e-3
+                );
+                if (faceVertsInAux.length >= 2) {
+                  const fv1 = vMap.get(faceVertsInAux[0])!;
+                  const fv2 = vMap.get(faceVertsInAux[1])!;
+                  const diagAux: AuxiliaryLine = {
+                    id: `aux-par-diag-${steps.length}`,
+                    from: fv1,
+                    to: fv2,
+                    fromLabel: vLabelMap.get(faceVertsInAux[0]),
+                    toLabel: vLabelMap.get(faceVertsInAux[1]),
+                    style: 'trace',
+                  };
+                  auxLines.push(diagAux);
+                  stepAux.push(diagAux);
+                }
+              }
+            }
+          }
+
+          if (!pointOnSegment(oPt.pos, best.aPt.pos, best.bPt.pos, 1e-3)) {
+            const nearEnd =
+              dist(best.aPt.pos, oPt.pos) < dist(best.bPt.pos, oPt.pos) ? best.aPt : best.bPt;
+            const a1: AuxiliaryLine = {
+              id: `aux-par-1-${steps.length}`,
+              from: nearEnd.pos,
+              to: oPt.pos,
+              fromLabel: nearEnd.label,
+              toLabel: oPt.label,
+              style: 'extension',
+            };
+            auxLines.push(a1);
+            stepAux.push(a1);
+          }
+
+          const a2: AuxiliaryLine = {
+            id: `aux-par-2-${steps.length}`,
+            from: oPt.pos,
+            to: newEdgePt.pos,
+            fromLabel: oPt.label,
+            toLabel: newEdgePt.label,
+            style: 'projection',
+          };
+          auxLines.push(a2);
+          stepAux.push(a2);
+
+          const edgeObj = poly.edges.find((e) => e.id === best.edgeId)!;
+          const eV1L = vLabelMap.get(edgeObj.v1) || edgeObj.v1;
+          const eV2L = vLabelMap.get(edgeObj.v2) || edgeObj.v2;
+          const auxPlaneName = `(${best.pd.refP1Label || ''}${best.pd.refP2Label || ''}${best.v3Label})`;
+
+          steps.push({
+            stepNumber: steps.length + 1,
+            title: `Построение точки ${newEdgePt.label} через вспомогательную плоскость параллельно ${best.pd.label}`,
+            ruleBadge: 'Параллельность прямой и плоскости',
+            explanation: `Рассмотрим вспомогательную плоскость ${auxPlaneName}, содержащую данную прямую ${best.pd.label} и ребро ${eV1L}${eV2L}. Прямая ${best.aPt.label}${best.bPt.label} пересекает эту плоскость в точке ${oPt.label}. Так как секущая плоскость α параллельна прямой ${best.pd.label}, прямая пересечения плоскостей α и ${auxPlaneName} проходит через точку ${oPt.label} параллельно ${best.pd.label} и пересекает ребро ${eV1L}${eV2L} в точке ${newEdgePt.label}.`,
+            addedPoints: oPt.id === newEdgePt.id ? [newEdgePt] : [oPt, newEdgePt],
+            addedAuxLines: stepAux,
+            addedSectionSegments: [],
+          });
+          progressMade = true;
         }
       }
     }
