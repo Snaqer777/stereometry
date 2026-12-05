@@ -636,23 +636,26 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
                   strokeDasharray="7 4"
                   strokeLinecap="round"
                 />
-                {aux.id.startsWith('par-ref-line-') && aux.fromLabel && aux.toLabel && (
-                  <text
-                    x={midX + 10}
-                    y={midY - 8}
-                    fontSize="12"
-                    fontWeight="700"
-                    fontFamily="Georgia, 'Times New Roman', serif"
-                    fontStyle="italic"
-                    fill="#0369a1"
-                    stroke="#ffffff"
-                    strokeWidth="3.5"
-                    paintOrder="stroke"
-                  >
-                    ∥ {aux.fromLabel}
-                    {aux.toLabel}
-                  </text>
-                )}
+                {(aux.id.startsWith('par-ref-line-') || aux.id.startsWith('perp-ref-line-')) &&
+                  aux.fromLabel &&
+                  aux.toLabel && (
+                    <text
+                      x={midX + 10}
+                      y={midY - 8}
+                      fontSize="12"
+                      fontWeight="700"
+                      fontFamily="Georgia, 'Times New Roman', serif"
+                      fontStyle="italic"
+                      fill="#0369a1"
+                      stroke="#ffffff"
+                      strokeWidth="3.5"
+                      paintOrder="stroke"
+                    >
+                      {aux.id.startsWith('perp-ref-line-') ? '⊥ ' : '∥ '}
+                      {aux.fromLabel}
+                      {aux.toLabel}
+                    </text>
+                  )}
               </g>
             );
           }

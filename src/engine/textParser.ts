@@ -390,29 +390,58 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
   }
 
   // --- Check C: Section given a Line (прямую / диагональ / ребро XY) + Point ---
+  // Also handles "содержащей прямую XY", "через пересекающиеся прямые XY и XZ", "через параллельные прямые XY и ZW"
   const givenLineRegex =
-    /(?:через\s+|проходящ[а-я]+\s+через\s+)?(?:прямую|диагональ(?:\s+грани|\s+основания|\s+куба)?|ребро|отрезок)\s+([A-Za-zА-Яа-я0-9]{2,4})\b/gi;
+    /(?:через\s+|проходящ[а-я]+\s+через\s+|содержащ[а-я]+\s+)(?:пересекающиеся\s+|параллельные\s+)?(?:прямую|прямые|диагональ(?:\s+грани|\s+основания|\s+куба|\s+параллелепипеда)?|диагонали|ребро|рёбра|ребра|отрезок|отрезки)\s+([A-Za-zА-Яа-я0-9]{2,4}(?:\s*(?:и|,)\s*[A-Za-zА-Яа-я0-9]{2,4})*)/gi;
   while ((m = givenLineRegex.exec(text)) !== null) {
+    const gTokens = m[1]
+      .split(/,|и/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const gt of gTokens) {
+      const pair = splitTwoPointToken(gt, knownNamesSet);
+      if (pair) {
+        const p1 = namedPointSpecs.get(pair[0])!;
+        const p2 = namedPointSpecs.get(pair[1])!;
+        elements.unshift({
+          kind: 'given_line',
+          id: `parsed-line-${pair[0]}-${pair[1]}-${elements.length}`,
+          p1,
+          p2,
+          label: `${pair[0]}${pair[1]}`,
+        });
+        recognizedSummary.push(`Задана прямая ${pair[0]}${pair[1]}`);
+      }
+    }
+  }
+
+  // Perpendicular to a line/diagonal/edge (e.g. "перпендикулярно прямой B1D", "перпендикулярной диагонали BD1", "перпендикулярно ребру AA1")
+  const perpLineRegex =
+    /перпендикулярн[а-я]+\s+(?:ребру\s+|прямой\s+|диагонали(?:\s+куба|\s+параллелепипеда|\s+грани)?\s+|стороне\s+|отрезку\s+)?([A-Za-zА-Яа-я0-9]{2,4})\b/gi;
+  while ((m = perpLineRegex.exec(text)) !== null) {
     const pair = splitTwoPointToken(m[1], knownNamesSet);
     if (pair) {
       const p1 = namedPointSpecs.get(pair[0])!;
       const p2 = namedPointSpecs.get(pair[1])!;
-      elements.unshift({
-        kind: 'given_line',
-        id: `parsed-line-${pair[0]}-${pair[1]}`,
+      elements.push({
+        kind: 'perpendicular_line',
+        id: `parsed-perp-${pair[0]}-${pair[1]}`,
         p1,
         p2,
         label: `${pair[0]}${pair[1]}`,
       });
-      recognizedSummary.push(`Задана прямая ${pair[0]}${pair[1]}`);
+      recognizedSummary.push(`Перпендикулярно прямой ${pair[0]}${pair[1]}`);
     }
   }
 
-  // Parallel to plane/face (e.g. "параллельно плоскости ABC", "параллельно грани BCC1B1", "параллельно плоскости B1MN")
+  // Parallel to plane/face (e.g. "параллельно плоскости ABC", "параллельной грани BCC1B1", "параллельно основанию")
   const parallelPlaneRegex =
-    /параллельн[оаы]\s+(?:плоскости|грани|основанию)\s*\(?([A-Za-zА-Яа-я0-9]{3,8})\)?/gi;
+    /(?:параллельн[а-я]+|∥|\/\/)\s+(?:плоскости|грани|основанию)\s*\(?([A-Za-zА-Яа-я0-9]{3,8})?\)?/gi;
   while ((m = parallelPlaneRegex.exec(text)) !== null) {
-    const plPts = splitPlaneToken(m[1], knownNamesSet);
+    let plPts: string[] | null = m[1] ? splitPlaneToken(m[1], knownNamesSet) : null;
+    if (!plPts && lower.includes('основани')) {
+      plPts = poly.faces[0].vertices.slice(0, 3);
+    }
     if (plPts && plPts.length >= 3) {
       const sp0 = namedPointSpecs.get(plPts[0])!;
       const sp1 = namedPointSpecs.get(plPts[1])!;
@@ -436,9 +465,9 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
       recognizedSummary.push(`Параллельно плоскости (${plPts.join('')})`);
     }
   }
-  // Supports: "параллельно прямой BD1", "параллельно прямым AC и BD1", "параллельно рёбрам AB и CC1"
+  // Supports ALL Russian inflections: "параллельно / параллельной / параллельную / параллельна / ∥ прямой BD1, диагонали AC, рёбрам AB и CC1"
   const parallelRegex =
-    /параллельн[оаы]\s+(?:ребру\s+|рёбрам\s+|ребрам\s+|прямой\s+|прямым\s+|диагонали\s+|диагоналям\s+|стороне\s+|отрезку\s+)?([A-Za-zА-Яа-я0-9]{2,4}(?:\s*(?:и|,)\s*[A-Za-zА-Яа-я0-9]{2,4})*)/gi;
+    /(?:параллельн[а-я]+|∥|\/\/)\s+(?!плоскост|гран|основан)(?:ребру\s+|рёбрам\s+|ребрам\s+|прямой\s+|прямым\s+|диагонали(?:\s+куба|\s+параллелепипеда|\s+грани|\s+основания)?\s+|диагоналям\s+|стороне\s+|отрезку\s+)?([A-Za-zА-Яа-я0-9]{2,4}(?:\s*(?:и|,)\s*[A-Za-zА-Яа-я0-9]{2,4})*)/gi;
   while ((m = parallelRegex.exec(text)) !== null) {
     const lineTokens = m[1]
       .split(/,|и/)
@@ -492,8 +521,12 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     if (validVertexIds.has(clean)) addVertexPoint(clean);
   }
 
-  // Effective degrees of freedom: a given_line counts as 2 points!
-  const dof = elements.reduce((acc, el) => acc + (el.kind === 'given_line' ? 2 : 1), 0);
+  // Effective degrees of freedom: given_line = 2, perpendicular_line = 2!
+  const dof = elements.reduce(
+    (acc, el) =>
+      acc + (el.kind === 'given_line' || el.kind === 'perpendicular_line' ? 2 : 1),
+    0
+  );
   if (dof < 3) {
     warnings.push(
       `Автоматически распознано условий: ${dof} из 3. Вы можете подправить точки на чертеже или нажать «ИИ-разбор» для сложной формулировки.`
