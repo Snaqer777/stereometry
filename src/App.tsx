@@ -21,7 +21,7 @@ import {
 import { ImageProblemImporter } from './components/ImageProblemImporter';
 import { ProjectionMode, StereometryCanvas } from './components/StereometryCanvas';
 import { PROBLEM_PRESETS } from './data/presets';
-import { getSavedGeminiKey, parseWithGemini } from './engine/aiParser';
+import { getSavedGeminiKey, parseWithAI } from './engine/aiParser';
 import { POLYHEDRA, POLYHEDRON_LIST } from './engine/polyhedra';
 import { buildSection } from './engine/sectionBuilder';
 import { parseProblemTextLocal } from './engine/textParser';
@@ -258,20 +258,11 @@ export function App() {
   };
 
   const handleParseTextWithAI = async () => {
-    const key = getSavedGeminiKey();
-    if (!key) {
-      // Fallback to local parser + explain
-      handleParseTextLocal();
-      setTextParseFeedback({
-        kind: 'warn',
-        msg: 'Использован встроенный бесплатный парсер (ключ Gemini API не задан во вкладке «По фото чертежа»).',
-      });
-      return;
-    }
+    if (!problemText.trim()) return;
     setIsAiParsingText(true);
     setTextParseFeedback(null);
     try {
-      const res = await parseWithGemini({ apiKey: key, problemText });
+      const res = await parseWithAI({ apiKey: getSavedGeminiKey(), problemText });
       const targetPoly = POLYHEDRA[res.polyhedronType];
       setPolyType(res.polyhedronType);
       setAzimuth(targetPoly.defaultCamera.azimuth);
@@ -282,10 +273,19 @@ export function App() {
         msg: `ИИ успешно разобрал условие: ${res.recognizedSummary.join('; ')}`,
       });
     } catch (err) {
-      setTextParseFeedback({
-        kind: 'err',
-        msg: err instanceof Error ? err.message : 'Ошибка обращения к Gemini API',
-      });
+      const msg = err instanceof Error ? err.message : 'Ошибка обращения к ИИ';
+      if (msg.startsWith('NEEDS_KEY:')) {
+        handleParseTextLocal();
+        setTextParseFeedback({
+          kind: 'warn',
+          msg: 'Серверный ключ GEMINI_API_KEY ещё не добавлен в Vercel — выполнен разбор встроенным бесплатным парсером.',
+        });
+      } else {
+        setTextParseFeedback({
+          kind: 'err',
+          msg,
+        });
+      }
     } finally {
       setIsAiParsingText(false);
     }
