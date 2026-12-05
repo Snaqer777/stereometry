@@ -137,10 +137,11 @@ export const POLYHEDRA: Record<PolyhedronType, PolyhedronDef> = {
     'тетраэдра DABC',
     'Треугольная пирамида: основание ABC и боковые грани DAB, DBC, DAC — треугольники.',
     [
-      { id: 'A', label: 'A', pos: vec3(-1.25, -0.95, 0.85) },
-      { id: 'B', label: 'B', pos: vec3(1.25, -0.95, 0.65) },
-      { id: 'C', label: 'C', pos: vec3(0.15, -0.95, -1.15) },
-      { id: 'D', label: 'D', pos: vec3(0.0, 1.25, -0.05) },
+      // Classic textbook layout: B at bottom-middlefront, A at left, C at back-right -> only back edge AC is dashed!
+      { id: 'A', label: 'A', pos: vec3(-1.25, -0.95, 0.35) },
+      { id: 'B', label: 'B', pos: vec3(0.25, -0.95, 1.15) },
+      { id: 'C', label: 'C', pos: vec3(1.15, -0.95, -0.85) },
+      { id: 'D', label: 'D', pos: vec3(-0.05, 1.25, 0.15) },
     ],
     [
       { id: 'ABC', label: '(ABC)', vertices: ['A', 'B', 'C'] },
@@ -148,7 +149,7 @@ export const POLYHEDRA: Record<PolyhedronType, PolyhedronDef> = {
       { id: 'DBC', label: '(DBC)', vertices: ['D', 'B', 'C'] },
       { id: 'DAC', label: '(DAC)', vertices: ['D', 'A', 'C'] },
     ],
-    { azimuth: 0.25, elevation: 0.28 }
+    { azimuth: 0.18, elevation: 0.28 }
   ),
 
   quad_pyramid: buildPolyhedron(
@@ -179,12 +180,13 @@ export const POLYHEDRA: Record<PolyhedronType, PolyhedronDef> = {
     'треугольной призмы ABCA₁B₁C₁',
     'Прямая треугольная призма: основания ABC и A₁B₁C₁ параллельны, боковые грани — прямоугольники.',
     [
-      { id: 'A', label: 'A', pos: vec3(-1.2, -1.05, 0.78) },
-      { id: 'B', label: 'B', pos: vec3(1.2, -1.05, 0.62) },
-      { id: 'C', label: 'C', pos: vec3(0.12, -1.05, -1.05) },
-      { id: 'A1', label: 'A₁', pos: vec3(-1.2, 1.05, 0.78) },
-      { id: 'B1', label: 'B₁', pos: vec3(1.2, 1.05, 0.62) },
-      { id: 'C1', label: 'C₁', pos: vec3(0.12, 1.05, -1.05) },
+      // Classic textbook layout: B in front-middle, A left, C right-back -> only back edge AC is dashed!
+      { id: 'A', label: 'A', pos: vec3(-1.2, -1.05, 0.35) },
+      { id: 'B', label: 'B', pos: vec3(0.22, -1.05, 1.08) },
+      { id: 'C', label: 'C', pos: vec3(1.12, -1.05, -0.78) },
+      { id: 'A1', label: 'A₁', pos: vec3(-1.2, 1.05, 0.35) },
+      { id: 'B1', label: 'B₁', pos: vec3(0.22, 1.05, 1.08) },
+      { id: 'C1', label: 'C₁', pos: vec3(1.12, 1.05, -0.78) },
     ],
     [
       { id: 'ABC', label: '(ABC)', vertices: ['A', 'B', 'C'] },
@@ -193,7 +195,7 @@ export const POLYHEDRA: Record<PolyhedronType, PolyhedronDef> = {
       { id: 'BCC1B1', label: '(BCC₁B₁)', vertices: ['B', 'C', 'C1', 'B1'] },
       { id: 'CAA1C1', label: '(CAA₁C₁)', vertices: ['C', 'A', 'A1', 'C1'] },
     ],
-    { azimuth: 0.28, elevation: 0.34 }
+    { azimuth: 0.2, elevation: 0.34 }
   ),
 
   hex_prism: buildPolyhedron(
