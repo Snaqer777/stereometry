@@ -27,7 +27,7 @@ import { buildSection } from './engine/sectionBuilder';
 import { parseProblemTextLocal } from './engine/textParser';
 import { GivenElement, PolyhedronType } from './types/geometry';
 
-type InputTab = 'constructor' | 'text' | 'image' | 'presets';
+type InputTab = 'constructor' | 'text' | 'image' | 'combo' | 'presets';
 
 const POINT_NAME_POOL = ['M', 'N', 'K', 'P', 'E', 'F', 'T'];
 
@@ -415,11 +415,11 @@ export function App() {
           <div className="space-y-5 lg:col-span-5">
             {/* Input Mode Switcher */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 sm:grid-cols-4">
+              <div className="mb-4 flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1">
                 <button
                   type="button"
                   onClick={() => setActiveTab('constructor')}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                     activeTab === 'constructor'
                       ? 'bg-white text-indigo-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -431,7 +431,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('text')}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                     activeTab === 'text'
                       ? 'bg-white text-indigo-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -443,7 +443,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('image')}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                     activeTab === 'image'
                       ? 'bg-white text-indigo-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -454,8 +454,20 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('combo')}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                    activeTab === 'combo'
+                      ? 'bg-white text-indigo-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>Условие + чертёж</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('presets')}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                     activeTab === 'presets'
                       ? 'bg-white text-indigo-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -632,6 +644,8 @@ export function App() {
               {/* TAB 3: Image / Ready Drawing Input */}
               {activeTab === 'image' && (
                 <ImageProblemImporter
+                  key="importer-image"
+                  mode="image_only"
                   currentPolyType={polyType}
                   baseOrientation={baseOrientation}
                   onSelectPolyType={handlePolyhedronChange}
@@ -645,7 +659,32 @@ export function App() {
                     }
                     if (detectedOrientation) {
                       setBaseOrientation(detectedOrientation);
-                      // Switch to textbook 2D projection automatically when matching a textbook drawing!
+                      setProjectionMode('textbook_oblique');
+                    }
+                    setElements(newEls);
+                    if (summary) setProblemText(summary);
+                  }}
+                />
+              )}
+
+              {/* TAB 4: Combined Condition Text + Drawing Input */}
+              {activeTab === 'combo' && (
+                <ImageProblemImporter
+                  key="importer-combo"
+                  mode="text_and_image"
+                  currentPolyType={polyType}
+                  baseOrientation={baseOrientation}
+                  onSelectPolyType={handlePolyhedronChange}
+                  onChangeOrientation={setBaseOrientation}
+                  onClearElements={() => setElements([])}
+                  onApplyParsedProblem={(newPoly, newEls, summary, detectedOrientation) => {
+                    if (newPoly !== polyType) {
+                      setPolyType(newPoly);
+                      setAzimuth(POLYHEDRA[newPoly].defaultCamera.azimuth);
+                      setElevation(POLYHEDRA[newPoly].defaultCamera.elevation);
+                    }
+                    if (detectedOrientation) {
+                      setBaseOrientation(detectedOrientation);
                       setProjectionMode('textbook_oblique');
                     }
                     setElements(newEls);
