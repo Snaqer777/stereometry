@@ -63,11 +63,15 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { problemText, imageBase64, imageMimeType } = req.body || {};
+    const { problemText, imageBase64, imageMimeType, detectedMarkersHint } = req.body || {};
     const parts = [];
 
     if (problemText && typeof problemText === 'string' && problemText.trim()) {
       parts.push({ text: `Условие задачи: ${problemText.trim()}` });
+    } else if (detectedMarkersHint && typeof detectedMarkersHint === 'string') {
+      parts.push({
+        text: `На этом чертеже компьютерный детектор цвета уже нашёл и обвёл кружками с бирками [#1], [#2], ... все цветные точки сечения!\n${detectedMarkersHint}\nТвоя задача: для КАЖДОЙ бирки (#1, #2, ...) прочитай букву вершины (например, B1, A, D) или определи ребро, на котором стоит этот кружок, и верни ТОЛЬКО эти точки в массиве "points". Чёрные точки без бирок [#N] НЕ включай! Также определи тип многогранника и какое нижнее горизонтальное ребро находится на переднем плане ("AB" или "AD").`,
+      });
     } else {
       parts.push({
         text: 'Внимательно изучи этот стереометрический чертёж. Найди тип многогранника, какое ребро основания спереди (AB или AD), и определи ТОЛЬКО специально выделенные (цветные/отмеченные) точки, через которые нужно построить сечение. Не добавляй лишних точек!',
@@ -83,14 +87,15 @@ export default async function handler(req, res) {
       });
     }
 
+    // Try full-capability vision model ('gemini-3.8-flash') FIRST so subtle visual reasoning & OCR never degrade!
     const candidateModels = [
       process.env.GEMINI_MODEL,
-      'gemini-3.8-flash-lite',
       'gemini-3.8-flash',
       'gemini-flash-latest',
+      'gemini-2.5-flash',
     ].filter(Boolean);
 
-    // Disable heavy chain-of-thought thinking budget so vision recognition finishes in ~1-2 seconds!
+    // Give a small fast thinking budget (512 tokens -> ~1.5 sec) so Vision accurately reads labels near #1, #2, #3!
     const buildRequestBody = (includeThinkingConfig) =>
       JSON.stringify({
         system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
@@ -98,7 +103,7 @@ export default async function handler(req, res) {
         generationConfig: {
           temperature: 0.0,
           responseMimeType: 'application/json',
-          ...(includeThinkingConfig ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+          ...(includeThinkingConfig ? { thinkingConfig: { thinkingBudget: 512 } } : {}),
         },
       });
 
