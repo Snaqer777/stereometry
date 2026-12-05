@@ -6,6 +6,8 @@ import { BaseOrientation, POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra
 import { GivenElement, PolyhedronType } from '../types/geometry';
 
 interface ImageProblemImporterProps {
+  mode?: 'image_only' | 'text_and_image';
+  initialText?: string;
   currentPolyType: PolyhedronType;
   baseOrientation: BaseOrientation;
   onSelectPolyType: (t: PolyhedronType) => void;
@@ -20,6 +22,8 @@ interface ImageProblemImporterProps {
 }
 
 export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
+  mode = 'image_only',
+  initialText = '',
   currentPolyType,
   baseOrientation,
   onSelectPolyType,
@@ -35,6 +39,9 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
 
   const [apiKey, setApiKey] = useState<string>(() => getSavedGeminiKey());
   const [showKeyInput, setShowKeyInput] = useState<boolean>(false);
+  const [extraProblemText, setExtraProblemText] = useState<string>(
+    mode === 'text_and_image' ? initialText : ''
+  );
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
 
@@ -50,17 +57,26 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     processFile(file);
   };
 
-  const recognizeImageAuto = async (b64: string, mime: string, markersHint?: string) => {
+  const recognizeImageAuto = async (
+    b64: string,
+    mime: string,
+    markersHint?: string,
+    textHint?: string
+  ) => {
     setIsAnalyzing(true);
+    const activeText = (textHint ?? extraProblemText).trim();
     setStatusMessage({
       type: 'ok',
-      text: markersHint
+      text: activeText
+        ? 'Анализируем чертёж совместно с текстом условия...'
+        : markersHint
         ? 'Найдены цветные маркеры на чертеже — сопоставляем их с вершинами и рёбрами...'
         : 'Анализируем загруженный чертёж и выделенные точки...',
     });
     try {
       const parsed = await parseWithAI({
         apiKey,
+        problemText: activeText || undefined,
         imageBase64: b64,
         imageMimeType: mime,
         detectedMarkersHint: markersHint,
@@ -198,7 +214,7 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
       setDetectedMarkersHint(markersHint);
       if (base64) {
         setImageBase64(base64);
-        void recognizeImageAuto(base64, mime, markersHint);
+        void recognizeImageAuto(base64, mime, markersHint, extraProblemText);
       }
     } catch {
       setStatusMessage({ type: 'err', text: 'Не удалось прочитать файл изображения.' });
@@ -220,11 +236,17 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
   };
 
   const handleAIRecognize = async () => {
-    if (!imageBase64) return;
+    if (!imageBase64) {
+      setStatusMessage({
+        type: 'warn',
+        text: 'Прикрепите фото или скриншот чертежа выше (либо перейдите во вкладку «По условию», если чертежа нет).',
+      });
+      return;
+    }
     if (apiKey.trim()) {
       saveGeminiKey(apiKey);
     }
-    await recognizeImageAuto(imageBase64, imageMimeType);
+    await recognizeImageAuto(imageBase64, imageMimeType, detectedMarkersHint, extraProblemText);
   };
 
   const addQuickEdgePoint = () => {
@@ -268,6 +290,49 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
 
   return (
     <div onPaste={handlePaste} className="space-y-4">
+      {/* Condition Text Box (prominent in 'text_and_image' mode, optional in 'image_only' mode) */}
+      <div
+        className={`rounded-xl border p-3 space-y-1.5 ${
+          mode === 'text_and_image'
+            ? 'border-indigo-200 bg-indigo-50/40'
+            : 'border-slate-200 bg-white'
+        }`}
+      >
+        <label className="block text-xs font-semibold text-slate-800">
+          {mode === 'text_and_image' ? (
+            <>1. Введите текстовое условие к чертежу:</>
+          ) : (
+            <>
+              Уточнение к чертежу{' '}
+              <span className="font-normal text-slate-400">
+                (необязательно — если есть пропорции или доп. условие)
+              </span>
+              :
+            </>
+          )}
+        </label>
+        <textarea
+          rows={mode === 'text_and_image' ? 3 : 2}
+          value={extraProblemText}
+          onChange={(e) => setExtraProblemText(e.target.value)}
+          placeholder="Например: Точка M — середина AA1, точка N делит ребро BC в отношении 1:2, считая от B. Постройте сечение по отмеченным на рисунке точкам..."
+          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+        />
+        {imageBase64 && extraProblemText.trim().length > 0 && (
+          <div className="pt-1 flex justify-end">
+            <button
+              type="button"
+              onClick={handleAIRecognize}
+              disabled={isAnalyzing}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {isAnalyzing ? 'Анализируем...' : 'Применить условие к чертежу'}
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 p-4 text-center transition hover:border-indigo-400">
         <input
           ref={fileInputRef}
@@ -286,7 +351,9 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
               <ImagePlus className="h-6 w-6" />
             </div>
             <div className="text-sm font-semibold text-slate-800">
-              Загрузите фото или скриншот готового чертежа
+              {mode === 'text_and_image'
+                ? '2. Прикрепите фото или скриншот чертежа к задаче'
+                : 'Загрузите фото или скриншот готового чертежа'}
             </div>
             <p className="max-w-xs text-xs text-slate-500">
               Нажмите для выбора файла или нажмите{' '}
@@ -326,7 +393,11 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="h-4 w-4" />
-                {isAnalyzing ? 'Распознаём чертеж...' : 'Распознать точки заново'}
+                {isAnalyzing
+                  ? 'Анализируем условие и чертёж...'
+                  : mode === 'text_and_image' || extraProblemText.trim()
+                  ? 'Построить по условию + чертежу'
+                  : 'Распознать точки заново'}
               </button>
               <button
                 type="button"

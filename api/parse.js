@@ -66,9 +66,25 @@ export default async function handler(req, res) {
     const { problemText, imageBase64, imageMimeType, detectedMarkersHint } = req.body || {};
     const parts = [];
 
-    if (problemText && typeof problemText === 'string' && problemText.trim()) {
+    const hasText = problemText && typeof problemText === 'string' && problemText.trim().length > 0;
+    const hasImage = Boolean(imageBase64 && imageMimeType);
+    const hasMarkers = detectedMarkersHint && typeof detectedMarkersHint === 'string' && detectedMarkersHint.trim().length > 0;
+
+    if (hasText && hasImage) {
+      let combinedPrompt =
+        `Даны ОДНОВРЕМЕННО текст условия задачи И изображение чертежа к ней!\n` +
+        `Текст условия задачи: «${problemText.trim()}»\n\n` +
+        `КАК ОБЪЕДИНИТЬ ДАННЫЕ С ЧЕРТЕЖА И ИЗ ТЕКСТА:\n` +
+        `1. Определи тип многогранника и какое горизонтальное ребро нижнего основания на чертеже спереди ("AB" или "AD").\n` +
+        `2. Расположение точек бери совместно из чертежа и текста: если на чертеже отмечены точки (в том числе цветными маркерами), а в тексте указаны их точные пропорции/отношения (например, середина ребра, 1:2, 2:3) или дополнительное условие (например, параллельность ребру), используй ТОЧНЫЕ отношения из текста и точные рёбра/вершины с чертежа!\n` +
+        `3. Не добавляй лишних точек, которых нет ни в условии, ни среди выделенных точек чертежа.`;
+      if (hasMarkers) {
+        combinedPrompt += `\n\nПодсказка детектора цветных маркеров на чертеже:\n${detectedMarkersHint}`;
+      }
+      parts.push({ text: combinedPrompt });
+    } else if (hasText) {
       parts.push({ text: `Условие задачи: ${problemText.trim()}` });
-    } else if (detectedMarkersHint && typeof detectedMarkersHint === 'string') {
+    } else if (hasMarkers) {
       parts.push({
         text: `На этом чертеже компьютерный детектор цвета уже нашёл и обвёл кружками с бирками [#1], [#2], ... все цветные точки сечения!\n${detectedMarkersHint}\nТвоя задача: для КАЖДОЙ бирки (#1, #2, ...) прочитай букву вершины (например, B1, A, D) или определи ребро, на котором стоит этот кружок, и верни ТОЛЬКО эти точки в массиве "points". Чёрные точки без бирок [#N] НЕ включай! Также определи тип многогранника и какое нижнее горизонтальное ребро находится на переднем плане ("AB" или "AD").`,
       });

@@ -243,8 +243,20 @@ export async function parseWithAI(params: {
   }
 
   const parts: Record<string, unknown>[] = [];
-  if (problemText && problemText.trim()) {
-    parts.push({ text: `Условие задачи: ${problemText.trim()}` });
+  const hasText = Boolean(problemText && problemText.trim());
+  const hasImage = Boolean(imageBase64 && imageMimeType);
+
+  if (hasText && hasImage) {
+    let combinedPrompt =
+      `Даны ОДНОВРЕМЕННО текст условия задачи И изображение чертежа к ней!\n` +
+      `Текст условия задачи: «${problemText!.trim()}»\n\n` +
+      `Определи тип многогранника, переднее ребро ("AB" или "AD"), и объедини данные с чертежа и из текста: бери точные пропорции/условия из текста и отмеченные точки/вершины с чертежа. Не выдумывай лишних точек!`;
+    if (detectedMarkersHint) {
+      combinedPrompt += `\n\nПодсказка детектора цветных маркеров на чертеже:\n${detectedMarkersHint}`;
+    }
+    parts.push({ text: combinedPrompt });
+  } else if (hasText) {
+    parts.push({ text: `Условие задачи: ${problemText!.trim()}` });
   } else if (detectedMarkersHint) {
     parts.push({
       text: `На этом чертеже компьютерный детектор цвета уже нашёл и обвёл кружками с бирками [#1], [#2], ... все цветные точки сечения!\n${detectedMarkersHint}\nТвоя задача: для КАЖДОЙ бирки (#1, #2, ...) прочитай букву вершины (например, B1, A, D) или определи ребро, на котором стоит этот кружок, и верни ТОЛЬКО эти точки в массиве "points". Чёрные точки без бирок [#N] НЕ включай! Также определи тип многогранника и какое нижнее горизонтальное ребро находится на переднем плане ("AB" или "AD").`,
