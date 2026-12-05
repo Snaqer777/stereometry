@@ -99,4 +99,70 @@ export const PROBLEM_PRESETS: ProblemPreset[] = [
       { kind: 'vertex_point', id: 'p3', label: 'E₁', vertexId: 'E1' },
     ],
   },
+  {
+    id: 'line-and-point-sec',
+    title: 'Сечение по данной прямой и точке (диагональ AC и точка M)',
+    category: 'Прямая и точка',
+    difficulty: 'Базовый',
+    problemText:
+      'В правильной четырёхугольной пирамиде SABCD постройте сечение плоскостью, проходящей через прямую AC и точку M — середину ребра SD.',
+    polyhedronType: 'quad_pyramid',
+    taskType: 'section',
+    elements: [
+      {
+        kind: 'given_line',
+        id: 'gl-1',
+        p1: { kind: 'vertex', vertexId: 'A' },
+        p2: { kind: 'vertex', vertexId: 'C' },
+        label: 'AC',
+      },
+      { kind: 'edge_point', id: 'p-m', label: 'M', edgeId: 'D-S', v1: 'S', v2: 'D', ratio: 0.5 },
+    ],
+  },
+  {
+    id: 'line-plane-inter',
+    title: 'Точка пересечения прямой с плоскостью основания',
+    category: 'Прямая ∩ Плоскость',
+    difficulty: 'Средний',
+    problemText:
+      'В тетраэдре DABC точка M — середина ребра AD, точка N делит ребро BD в отношении 1:2, считая от вершины D. Постройте точку пересечения прямой MN с плоскостью ABC.',
+    polyhedronType: 'tetrahedron',
+    taskType: 'line_plane_intersection',
+    elements: [],
+    linePlaneSpec: {
+      lineP1: { kind: 'edge', v1: 'A', v2: 'D', ratio: 0.5, label: 'M' },
+      lineP2: { kind: 'edge', v1: 'D', v2: 'B', ratio: 0.33, label: 'N' },
+      planePoints: [
+        { kind: 'vertex', vertexId: 'A' },
+        { kind: 'vertex', vertexId: 'B' },
+        { kind: 'vertex', vertexId: 'C' },
+      ],
+      planeLabel: '(ABC)',
+    },
+  },
+  {
+    id: 'two-planes-inter',
+    title: 'Линия пересечения двух плоскостей в кубе',
+    category: 'Плоскость ∩ Плоскость',
+    difficulty: 'Средний',
+    problemText:
+      'В кубе ABCDA₁B₁C₁D₁ точка M — середина AA₁, точка N — середина CC₁. Постройте линию пересечения плоскостей (B₁MN) и (ABCD).',
+    polyhedronType: 'cube',
+    taskType: 'planes_intersection',
+    elements: [],
+    twoPlanesSpec: {
+      plane1Points: [
+        { kind: 'vertex', vertexId: 'B1' },
+        { kind: 'edge', v1: 'A', v2: 'A1', ratio: 0.5, label: 'M' },
+        { kind: 'edge', v1: 'C', v2: 'C1', ratio: 0.5, label: 'N' },
+      ],
+      plane1Label: '(B₁MN)',
+      plane2Points: [
+        { kind: 'vertex', vertexId: 'A' },
+        { kind: 'vertex', vertexId: 'B' },
+        { kind: 'vertex', vertexId: 'C' },
+      ],
+      plane2Label: '(ABCD)',
+    },
+  },
 ];

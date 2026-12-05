@@ -3,6 +3,7 @@ import { Camera, CheckCircle2, ImagePlus, KeyRound, Sparkles, Trash2, Wand2 } fr
 import { getSavedGeminiKey, parseWithAI, saveGeminiKey } from '../engine/aiParser';
 import { detectAndAnnotateColoredDots } from '../engine/imageDotDetector';
 import { BaseOrientation, POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra';
+import { ParseResult } from '../engine/textParser';
 import { GivenElement, PolyhedronType } from '../types/geometry';
 
 interface ImageProblemImporterProps {
@@ -17,7 +18,8 @@ interface ImageProblemImporterProps {
     polyType: PolyhedronType,
     elements: GivenElement[],
     summary?: string,
-    orientation?: BaseOrientation
+    orientation?: BaseOrientation,
+    fullParsed?: ParseResult
   ) => void;
 }
 
@@ -92,14 +94,19 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
         parsed.polyhedronType,
         parsed.elements,
         parsed.recognizedSummary.join('; '),
-        detectedOrientation
+        detectedOrientation,
+        parsed
       );
       setStagedElements(parsed.elements);
+      const taskLabel =
+        parsed.taskType === 'line_plane_intersection'
+          ? 'Точка пересечения прямой и плоскости'
+          : parsed.taskType === 'planes_intersection'
+          ? 'Линия пересечения двух плоскостей'
+          : `Распознано элементов: ${parsed.elements.length}`;
       setStatusMessage({
         type: 'ok',
-        text: `Готово! Фигура: ${POLYHEDRA[parsed.polyhedronType].name}. Распознано точек: ${
-          parsed.elements.length
-        } (${parsed.elements.map((el) => (el.kind === 'parallel_edge' ? `∥ ${el.v1}${el.v2}` : el.label)).join(', ')}).`,
+        text: `Готово! Фигура: ${POLYHEDRA[parsed.polyhedronType].name}. ${taskLabel}.`,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Не удалось распознать изображение.';

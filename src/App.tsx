@@ -22,10 +22,20 @@ import { ImageProblemImporter } from './components/ImageProblemImporter';
 import { ProjectionMode, StereometryCanvas } from './components/StereometryCanvas';
 import { PROBLEM_PRESETS } from './data/presets';
 import { getSavedGeminiKey, parseWithAI } from './engine/aiParser';
+import {
+  buildLinePlaneIntersection,
+  buildTwoPlanesIntersection,
+} from './engine/intersectionSolvers';
 import { BaseOrientation, getOrientedPolyhedron, POLYHEDRA, POLYHEDRON_LIST } from './engine/polyhedra';
 import { buildSection } from './engine/sectionBuilder';
-import { parseProblemTextLocal } from './engine/textParser';
-import { GivenElement, PolyhedronType } from './types/geometry';
+import { parseProblemTextLocal, ParseResult } from './engine/textParser';
+import {
+  GivenElement,
+  LinePlaneTaskSpec,
+  PolyhedronType,
+  TaskType,
+  TwoPlanesTaskSpec,
+} from './types/geometry';
 
 type InputTab = 'constructor' | 'text' | 'image' | 'combo' | 'presets';
 
@@ -36,6 +46,9 @@ interface UrlStatePayload {
   e: GivenElement[];
   t?: string;
   o?: BaseOrientation;
+  k?: TaskType;
+  lp?: LinePlaneTaskSpec;
+  tp?: TwoPlanesTaskSpec;
 }
 
 function decodeStateFromHash(): UrlStatePayload | null {
@@ -70,6 +83,15 @@ export function App() {
   const [baseOrientation, setBaseOrientation] = useState<BaseOrientation>(
     initialUrlState?.o || 'AB_front'
   );
+  const [taskType, setTaskType] = useState<TaskType>(
+    initialUrlState?.k || defaultPreset.taskType || 'section'
+  );
+  const [linePlaneSpec, setLinePlaneSpec] = useState<LinePlaneTaskSpec | undefined>(
+    initialUrlState?.lp || defaultPreset.linePlaneSpec
+  );
+  const [twoPlanesSpec, setTwoPlanesSpec] = useState<TwoPlanesTaskSpec | undefined>(
+    initialUrlState?.tp || defaultPreset.twoPlanesSpec
+  );
   const [elements, setElements] = useState<GivenElement[]>(
     initialUrlState?.e || defaultPreset.elements
   );
@@ -86,8 +108,16 @@ export function App() {
   const [azimuth, setAzimuth] = useState<number>(polyhedron.defaultCamera.azimuth);
   const [elevation, setElevation] = useState<number>(polyhedron.defaultCamera.elevation);
 
-  // Step playback state
-  const sectionResult = useMemo(() => buildSection(polyhedron, elements), [polyhedron, elements]);
+  // Step playback state — automatically dispatches to the right geometric solver!
+  const sectionResult = useMemo(() => {
+    if (taskType === 'line_plane_intersection' && linePlaneSpec) {
+      return buildLinePlaneIntersection(polyhedron, linePlaneSpec);
+    }
+    if (taskType === 'planes_intersection' && twoPlanesSpec) {
+      return buildTwoPlanesIntersection(polyhedron, twoPlanesSpec);
+    }
+    return buildSection(polyhedron, elements);
+  }, [polyhedron, taskType, linePlaneSpec, twoPlanesSpec, elements]);
   const [currentStepIdx, setCurrentStepIdx] = useState<number>(() =>
     Math.max(0, sectionResult.steps.length - 1)
   );
@@ -144,7 +174,12 @@ export function App() {
     setParallelEdgeSelection(nextPoly.edges[0]?.id || '');
 
     // Load a default preset for that polyhedron so student immediately sees a valid example
-    const matchingPreset = PROBLEM_PRESETS.find((pr) => pr.polyhedronType === newType);
+    const matchingPreset = PROBLEM_PRESETS.find(
+      (pr) => pr.polyhedronType === newType && (!pr.taskType || pr.taskType === 'section')
+    );
+    setTaskType('section');
+    setLinePlaneSpec(undefined);
+    setTwoPlanesSpec(undefined);
     if (matchingPreset) {
       setElements(matchingPreset.elements);
       setProblemText(matchingPreset.problemText);
@@ -153,10 +188,29 @@ export function App() {
     }
   };
 
+  const applyParsedResultToState = (res: ParseResult, detectedOrientation?: BaseOrientation) => {
+    const targetPoly = POLYHEDRA[res.polyhedronType];
+    setPolyType(res.polyhedronType);
+    setAzimuth(targetPoly.defaultCamera.azimuth);
+    setElevation(targetPoly.defaultCamera.elevation);
+    if (detectedOrientation) {
+      setBaseOrientation(detectedOrientation);
+      setProjectionMode('textbook_oblique');
+    }
+
+    const nextTask: TaskType = res.taskType || 'section';
+    setTaskType(nextTask);
+    setLinePlaneSpec(res.linePlaneSpec);
+    setTwoPlanesSpec(res.twoPlanesSpec);
+    setElements(res.elements);
+  };
+
   const getNextPointLabel = (currentEls: GivenElement[]): string => {
     const used = new Set<string>([
       ...polyhedron.vertices.map((v) => v.label),
-      ...currentEls.map((el) => (el.kind !== 'parallel_edge' ? el.label : '')),
+      ...currentEls.map((el) =>
+        el.kind !== 'parallel_edge' && el.kind !== 'given_line' ? el.label : ''
+      ),
     ]);
     for (const c of POINT_NAME_POOL) {
       if (!used.has(c)) return c;
@@ -165,6 +219,7 @@ export function App() {
   };
 
   const handleCanvasAddEdgePoint = (edgeId: string, v1: string, v2: string, ratio: number) => {
+    setTaskType('section');
     setElements((prev) => {
       // If we already have 3 elements and all 3 define a full plane, replace the oldest or allow up to 3?
       // Better UX: if already >= 3 elements, replace the last one OR let user clear; actually replacing when >= 3 only if they want, or cap at 3 with sliding window!
@@ -199,6 +254,7 @@ export function App() {
   const handleCanvasAddVertexPoint = (vertexId: string) => {
     const vObj = polyhedron.vertices.find((v) => v.id === vertexId);
     if (!vObj) return;
+    setTaskType('section');
 
     setElements((prev) => {
       // Toggle off if clicking an already selected vertex!
@@ -240,16 +296,15 @@ export function App() {
   const handleParseTextLocal = () => {
     if (!problemText.trim()) return;
     const res = parseProblemTextLocal(problemText);
+    applyParsedResultToState(res);
+
     const targetPoly = POLYHEDRA[res.polyhedronType];
-    setPolyType(res.polyhedronType);
-    setAzimuth(targetPoly.defaultCamera.azimuth);
-    setElevation(targetPoly.defaultCamera.elevation);
+    const isComplete =
+      res.taskType === 'line_plane_intersection' ||
+      res.taskType === 'planes_intersection' ||
+      res.elements.reduce((acc, el) => acc + (el.kind === 'given_line' ? 2 : 1), 0) >= 3;
 
-    if (res.elements.length > 0) {
-      setElements(res.elements);
-    }
-
-    if (res.elements.length >= 3) {
+    if (isComplete) {
       setTextParseFeedback({
         kind: 'ok',
         msg: `Условие успешно разобрано (${targetPoly.name}): ${res.recognizedSummary.join(', ')}.`,
@@ -259,7 +314,7 @@ export function App() {
         kind: 'warn',
         msg:
           res.warnings[0] ||
-          'Часть точек не удалось однозначно извлечь из текста — проверьте точки на чертеже.',
+          'Часть условий не удалось однозначно извлечь локальным парсером — нажмите «ИИ-разбор» для свободной формулировки.',
       });
     }
   };
@@ -270,11 +325,7 @@ export function App() {
     setTextParseFeedback(null);
     try {
       const res = await parseWithAI({ apiKey: getSavedGeminiKey(), problemText });
-      const targetPoly = POLYHEDRA[res.polyhedronType];
-      setPolyType(res.polyhedronType);
-      setAzimuth(targetPoly.defaultCamera.azimuth);
-      setElevation(targetPoly.defaultCamera.elevation);
-      setElements(res.elements);
+      applyParsedResultToState(res);
       setTextParseFeedback({
         kind: 'ok',
         msg: `ИИ успешно разобрал условие: ${res.recognizedSummary.join('; ')}`,
@@ -285,7 +336,7 @@ export function App() {
         handleParseTextLocal();
         setTextParseFeedback({
           kind: 'warn',
-          msg: 'Серверный ключ GEMINI_API_KEY ещё не добавлен в Vercel — выполнен разбор встроенным бесплатным парсером.',
+          msg: 'Серверный ключ GEMINI_API_KEY ещё не добавлен — выполнен разбор встроенным бесплатным парсером.',
         });
       } else {
         setTextParseFeedback({
@@ -304,6 +355,9 @@ export function App() {
       e: elements,
       t: problemText,
       o: baseOrientation,
+      k: taskType,
+      lp: linePlaneSpec,
+      tp: twoPlanesSpec,
     });
     window.history.replaceState(null, '', hash);
     const fullUrl = window.location.href;
@@ -589,9 +643,42 @@ export function App() {
                       rows={4}
                       value={problemText}
                       onChange={(e) => setProblemText(e.target.value)}
-                      placeholder="Например: В кубе ABCDA1B1C1D1 точка M — середина ребра AA1, точка N — середина BC. Постройте сечение плоскостью, проходящей через точки M, N и вершину D1."
+                      placeholder="Например: В кубе ABCDA1B1C1D1 точка M — середина AA1, N — середина CC1. Постройте линию пересечения плоскостей (B1MN) и (ABCD)."
                       className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
                     />
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {[
+                        {
+                          label: 'Прямая + точка',
+                          txt: 'В правильной четырёхугольной пирамиде SABCD постройте сечение плоскостью, проходящей через прямую AC и точку M — середину ребра SD.',
+                        },
+                        {
+                          label: 'Прямая ∩ плоскость',
+                          txt: 'В тетраэдре DABC точка M — середина ребра AD, точка N делит ребро BD в отношении 1:2, считая от вершины D. Постройте точку пересечения прямой MN с плоскостью ABC.',
+                        },
+                        {
+                          label: 'Пересечение плоскостей',
+                          txt: 'В кубе ABCDA1B1C1D1 точка M — середина ребра AA1, точка N — середина ребра CC1. Постройте линию пересечения плоскостей (B1MN) и (ABCD).',
+                        },
+                      ].map((sample) => (
+                        <button
+                          key={sample.label}
+                          type="button"
+                          onClick={() => {
+                            setProblemText(sample.txt);
+                            const res = parseProblemTextLocal(sample.txt);
+                            applyParsedResultToState(res);
+                            setTextParseFeedback({
+                              kind: 'ok',
+                              msg: `Пример загружен и построен: ${res.recognizedSummary.join(', ')}`,
+                            });
+                          }}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer transition"
+                        >
+                          + {sample.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -601,7 +688,7 @@ export function App() {
                       className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 cursor-pointer transition"
                     >
                       <Layers className="h-4 w-4" />
-                      Построить сечение по тексту
+                      Построить по тексту
                     </button>
                     <button
                       type="button"
@@ -630,12 +717,15 @@ export function App() {
                   )}
 
                   <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-[11px] text-slate-600 space-y-1">
-                    <div className="font-semibold text-slate-700">Поддерживаемые формулировки:</div>
+                    <div className="font-semibold text-slate-700">Автоматически определяет тип задачи по тексту:</div>
                     <p>
-                      • Куб, параллелепипед, тетраэдр <span className="font-mono">DABC</span>, пирамида <span className="font-mono">SABCD</span>, треугольная и шестиугольная призмы.
+                      • <strong>Сечение по 3 точкам</strong> или <strong>по прямой и точке</strong> (напр., «через прямую AC и точку M»).
                     </p>
                     <p>
-                      • Середины рёбер, деление в отношении (<span className="font-mono">1:2</span>, <span className="font-mono">AM : MA1 = 1 : 3</span>), вершины и параллельность ребру.
+                      • <strong>Точка пересечения прямой с плоскостью</strong> (напр., «постройте точку пересечения прямой MN с плоскостью ABC»).
+                    </p>
+                    <p>
+                      • <strong>Линия пересечения двух плоскостей</strong> (напр., «постройте прямую пересечения плоскостей (B₁MN) и (ABCD)»).
                     </p>
                   </div>
                 </div>
@@ -651,17 +741,22 @@ export function App() {
                   onSelectPolyType={handlePolyhedronChange}
                   onChangeOrientation={setBaseOrientation}
                   onClearElements={() => setElements([])}
-                  onApplyParsedProblem={(newPoly, newEls, summary, detectedOrientation) => {
-                    if (newPoly !== polyType) {
-                      setPolyType(newPoly);
-                      setAzimuth(POLYHEDRA[newPoly].defaultCamera.azimuth);
-                      setElevation(POLYHEDRA[newPoly].defaultCamera.elevation);
+                  onApplyParsedProblem={(newPoly, newEls, summary, detectedOrientation, fullParsed) => {
+                    if (fullParsed) {
+                      applyParsedResultToState(fullParsed, detectedOrientation);
+                    } else {
+                      if (newPoly !== polyType) {
+                        setPolyType(newPoly);
+                        setAzimuth(POLYHEDRA[newPoly].defaultCamera.azimuth);
+                        setElevation(POLYHEDRA[newPoly].defaultCamera.elevation);
+                      }
+                      if (detectedOrientation) {
+                        setBaseOrientation(detectedOrientation);
+                        setProjectionMode('textbook_oblique');
+                      }
+                      setTaskType('section');
+                      setElements(newEls);
                     }
-                    if (detectedOrientation) {
-                      setBaseOrientation(detectedOrientation);
-                      setProjectionMode('textbook_oblique');
-                    }
-                    setElements(newEls);
                     if (summary) setProblemText(summary);
                   }}
                 />
@@ -677,23 +772,28 @@ export function App() {
                   onSelectPolyType={handlePolyhedronChange}
                   onChangeOrientation={setBaseOrientation}
                   onClearElements={() => setElements([])}
-                  onApplyParsedProblem={(newPoly, newEls, summary, detectedOrientation) => {
-                    if (newPoly !== polyType) {
-                      setPolyType(newPoly);
-                      setAzimuth(POLYHEDRA[newPoly].defaultCamera.azimuth);
-                      setElevation(POLYHEDRA[newPoly].defaultCamera.elevation);
+                  onApplyParsedProblem={(newPoly, newEls, summary, detectedOrientation, fullParsed) => {
+                    if (fullParsed) {
+                      applyParsedResultToState(fullParsed, detectedOrientation);
+                    } else {
+                      if (newPoly !== polyType) {
+                        setPolyType(newPoly);
+                        setAzimuth(POLYHEDRA[newPoly].defaultCamera.azimuth);
+                        setElevation(POLYHEDRA[newPoly].defaultCamera.elevation);
+                      }
+                      if (detectedOrientation) {
+                        setBaseOrientation(detectedOrientation);
+                        setProjectionMode('textbook_oblique');
+                      }
+                      setTaskType('section');
+                      setElements(newEls);
                     }
-                    if (detectedOrientation) {
-                      setBaseOrientation(detectedOrientation);
-                      setProjectionMode('textbook_oblique');
-                    }
-                    setElements(newEls);
                     if (summary) setProblemText(summary);
                   }}
                 />
               )}
 
-              {/* TAB 4: School Presets */}
+              {/* TAB 5: School Presets */}
               {activeTab === 'presets' && (
                 <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
                   {PROBLEM_PRESETS.map((preset) => (
@@ -705,6 +805,9 @@ export function App() {
                         const pDef = POLYHEDRA[preset.polyhedronType];
                         setAzimuth(pDef.defaultCamera.azimuth);
                         setElevation(pDef.defaultCamera.elevation);
+                        setTaskType(preset.taskType || 'section');
+                        setLinePlaneSpec(preset.linePlaneSpec);
+                        setTwoPlanesSpec(preset.twoPlanesSpec);
                         setElements(preset.elements);
                         setProblemText(preset.problemText);
                       }}
@@ -735,23 +838,51 @@ export function App() {
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Заданные элементы сечения ({elements.length})
+                  {taskType === 'line_plane_intersection'
+                    ? 'Режим: Прямая ∩ Плоскость'
+                    : taskType === 'planes_intersection'
+                    ? 'Режим: Пересечение двух плоскостей'
+                    : `Заданные элементы сечения (${elements.length})`}
                 </h2>
-                {elements.length > 0 && (
+                {(elements.length > 0 || taskType !== 'section') && (
                   <button
                     type="button"
-                    onClick={() => setElements([])}
+                    onClick={() => {
+                      setTaskType('section');
+                      setLinePlaneSpec(undefined);
+                      setTwoPlanesSpec(undefined);
+                      setElements([]);
+                    }}
                     className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:text-rose-700 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Очистить все
+                    Сбросить
                   </button>
                 )}
               </div>
 
-              {elements.length === 0 ? (
+              {taskType === 'line_plane_intersection' && linePlaneSpec ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs text-emerald-950 space-y-1">
+                  <div className="font-semibold">
+                    Построение точки пересечения прямой с плоскостью {linePlaneSpec.planeLabel || ''}
+                  </div>
+                  <div className="text-[11px] text-emerald-800">
+                    Задача распознана автоматически из условия. Чтобы перейти к ручному сечению по точкам, кликните на любое ребро чертежа или нажмите «Сбросить».
+                  </div>
+                </div>
+              ) : taskType === 'planes_intersection' && twoPlanesSpec ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs text-emerald-950 space-y-1">
+                  <div className="font-semibold">
+                    Построение линии пересечения плоскостей {twoPlanesSpec.plane1Label || 'α'} и{' '}
+                    {twoPlanesSpec.plane2Label || 'β'}
+                  </div>
+                  <div className="text-[11px] text-emerald-800">
+                    Задача распознана автоматически из условия. Искомая прямая выделена зелёным цветом на чертеже.
+                  </div>
+                </div>
+              ) : elements.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 py-5 text-center text-xs text-slate-500">
-                  Точки ещё не выбраны. Кликните на любые 3 ребра или вершины на чертеже!
+                  Точки ещё не выбраны. Кликните на любые 3 ребра или вершины на чертеже, либо введите условие задачи текстом!
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -863,6 +994,32 @@ export function App() {
                       );
                     }
 
+                    if (el.kind === 'given_line') {
+                      const lineTxt = el.label || 'прямая';
+                      return (
+                        <div
+                          key={el.id}
+                          className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50/50 p-2.5"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-6 px-2 items-center justify-center rounded-full bg-red-600 text-[11px] font-bold text-white">
+                              Прямая
+                            </span>
+                            <span className="text-xs font-semibold text-slate-800">
+                              Задана прямая {lineTxt}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setElements((prev) => prev.filter((i) => i.id !== el.id))}
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    }
+
                     if (el.kind === 'parallel_edge') {
                       const v1L = polyhedron.vertices.find((v) => v.id === el.v1)?.label || el.v1;
                       const v2L = polyhedron.vertices.find((v) => v.id === el.v2)?.label || el.v2;
@@ -930,8 +1087,11 @@ export function App() {
               <div className="flex items-center gap-2">
                 {sectionResult.success && (
                   <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-800">
-                    Сечение: {sectionResult.polygonTypeName}{' '}
-                    {sectionResult.sectionPolygon.map((p) => p.label).join('')}
+                    {sectionResult.resultBadgeText
+                      ? sectionResult.resultBadgeText
+                      : `Сечение: ${sectionResult.polygonTypeName} ${sectionResult.sectionPolygon
+                          .map((p) => p.label)
+                          .join('')}`}
                   </span>
                 )}
                 {projectionMode === '3d_interactive' && (

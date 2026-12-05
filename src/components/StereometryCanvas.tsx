@@ -3,6 +3,7 @@ import { getFaceNormal } from '../engine/polyhedra';
 import { centroid, dot, length, sub } from '../engine/vec3';
 import {
   AuxiliaryLine,
+  AuxiliaryPolygon,
   ConstructedPoint,
   PolyhedronDef,
   SectionResult,
@@ -126,6 +127,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
         points: sectionResult.allPoints,
         auxLines: [] as AuxiliaryLine[],
         segments: [] as SectionSegment[],
+        extraPolygons: [] as AuxiliaryPolygon[],
         highlightFaces: new Set<string>(),
         showFinalPolygon: false,
       };
@@ -135,6 +137,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
     const ptsMap = new Map<string, ConstructedPoint>();
     const auxList: AuxiliaryLine[] = [];
     const segList: SectionSegment[] = [];
+    const polyList: AuxiliaryPolygon[] = [];
     let showFinal = false;
 
     for (let i = 0; i <= clampedIdx; i++) {
@@ -142,6 +145,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
       st.addedPoints.forEach((p) => ptsMap.set(p.label, p));
       auxList.push(...st.addedAuxLines);
       segList.push(...st.addedSectionSegments);
+      if (st.addedPolygons) polyList.push(...st.addedPolygons);
       if (st.isFinalStep) showFinal = true;
     }
 
@@ -152,6 +156,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
       points: Array.from(ptsMap.values()),
       auxLines: auxList,
       segments: segList,
+      extraPolygons: polyList,
       highlightFaces,
       showFinalPolygon: showFinal,
     };
@@ -165,6 +170,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
     const sample3D: Vec3[] = [
       ...polyhedron.vertices.map((v) => v.pos),
       ...visibleData.points.map((p) => p.pos),
+      ...visibleData.auxLines.flatMap((l) => [l.from, l.to]),
     ];
 
     const projectedSamples = sample3D.map((p) => projectPoint(p, projectionMode, azimuth, elevation));
@@ -479,6 +485,31 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
             );
           })}
 
+        {/* Auxiliary Planes (for line-plane & two-planes intersection tasks) */}
+        {visibleData.extraPolygons.map((ep) => {
+          const fillHex =
+            ep.color === 'emerald' ? '#10b981' : ep.color === 'amber' ? '#f59e0b' : '#6366f1';
+          const strokeHex =
+            ep.color === 'emerald' ? '#059669' : ep.color === 'amber' ? '#d97706' : '#4f46e5';
+          const ptsStr = ep.points
+            .map((p) => {
+              const s = sceneLayout.toScreen(p);
+              return `${s.x.toFixed(1)},${s.y.toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <polygon
+              key={ep.id}
+              points={ptsStr}
+              fill={fillHex}
+              fillOpacity="0.16"
+              stroke={strokeHex}
+              strokeWidth="1.6"
+              strokeDasharray="5 4"
+            />
+          );
+        })}
+
         {/* Final shaded cross-section polygon */}
         {visibleData.showFinalPolygon && sectionResult.sectionPolygon.length >= 3 && (
           <g>
@@ -557,10 +588,39 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
             );
           })}
 
-        {/* Auxiliary extension & trace lines */}
+        {/* Auxiliary extension, trace, given_line & result_line segments */}
         {visibleData.auxLines.map((aux) => {
           const a = sceneLayout.toScreen(aux.from);
           const b = sceneLayout.toScreen(aux.to);
+          if (aux.style === 'result_line') {
+            return (
+              <line
+                key={aux.id}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#059669"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+              />
+            );
+          }
+          if (aux.style === 'given_line') {
+            return (
+              <line
+                key={aux.id}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#dc2626"
+                strokeWidth="2.6"
+                strokeDasharray="8 4"
+                strokeLinecap="round"
+              />
+            );
+          }
           return (
             <line
               key={aux.id}
@@ -640,19 +700,36 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
           );
         })}
 
-        {/* Given & Constructed Section/Trace Points */}
+        {/* Given & Constructed Section/Trace/Result Points */}
         {visibleData.points.map((pt) => {
           const s = sceneLayout.toScreen(pt.pos);
           const isPolyVert = polyhedron.vertices.some((v) => v.label === pt.label);
           const lblPos = getLabelOffset(s, 18);
-          const fillColor = pt.isGiven ? '#dc2626' : pt.isAuxiliary ? '#d97706' : '#4f46e5';
+          const fillColor = pt.isResultTarget
+            ? '#059669'
+            : pt.isGiven
+            ? '#dc2626'
+            : pt.isAuxiliary
+            ? '#d97706'
+            : '#4f46e5';
 
           return (
             <g key={pt.id}>
+              {pt.isResultTarget && (
+                <circle
+                  cx={s.x}
+                  cy={s.y}
+                  r={9.5}
+                  fill="#10b981"
+                  fillOpacity="0.28"
+                  stroke="#059669"
+                  strokeWidth="1.5"
+                />
+              )}
               <circle
                 cx={s.x}
                 cy={s.y}
-                r={pt.isGiven ? 5.5 : pt.isAuxiliary ? 4.5 : 4.8}
+                r={pt.isResultTarget ? 6.2 : pt.isGiven ? 5.5 : pt.isAuxiliary ? 4.5 : 4.8}
                 fill={fillColor}
                 stroke="#ffffff"
                 strokeWidth="1.8"
@@ -719,19 +796,19 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-red-600" />
-            Дано (точки условия)
+            Дано
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-amber-600" />
-            След / выносная точка
+            След / вспомог.
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-0.5 w-4 bg-indigo-600" />
-            Видимая линия сечения
+            Сечение
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-4 border-t-2 border-dashed border-indigo-600" />
-            Невидимая линия
+            <span className="h-0.5 w-4 bg-emerald-600" />
+            Искомое пересечение
           </span>
         </div>
         <div className="text-slate-500">
