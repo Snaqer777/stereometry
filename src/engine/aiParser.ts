@@ -276,7 +276,13 @@ export async function parseWithAI(params: {
     });
   }
 
-  const candidateModels = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-2.5-flash'];
+  const candidateModels = [
+    'gemini-3.8-flash',
+    'gemini-flash-latest',
+    'gemini-3.8-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemini-2.5-flash',
+  ];
   const requestBody = JSON.stringify({
     system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
     contents: [{ role: 'user', parts }],
@@ -305,7 +311,7 @@ export async function parseWithAI(params: {
     }
     lastStatus = attempt.status;
     lastErrText = await attempt.text().catch(() => '');
-    if (attempt.status !== 404) break;
+    if (![404, 429, 500, 502, 503].includes(attempt.status)) break;
   }
 
   if (!response) {

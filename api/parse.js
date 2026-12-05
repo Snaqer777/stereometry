@@ -103,13 +103,18 @@ export default async function handler(req, res) {
       });
     }
 
-    // Try full-capability vision model ('gemini-3.8-flash') FIRST so subtle visual reasoning & OCR never degrade!
+    // Ordered fallback chain of models: if the primary model hits temporary 503 High Demand or 429 Quota,
+    // automatically jump to the next available model without failing the user's request!
     const candidateModels = [
       process.env.GEMINI_MODEL,
       'gemini-3.8-flash',
       'gemini-flash-latest',
+      'gemini-3.8-flash-lite',
+      'gemini-flash-lite-latest',
       'gemini-2.5-flash',
     ].filter(Boolean);
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // Give a small fast thinking budget (512 tokens -> ~1.5 sec) so Vision accurately reads labels near #1, #2, #3!
     const buildRequestBody = (includeThinkingConfig) =>
@@ -147,6 +152,16 @@ export default async function handler(req, res) {
         });
       }
 
+      // On temporary 503 overload on the primary model, wait 700ms and retry once before falling back to next model
+      if (attempt.status === 503 && modelName === candidateModels[0]) {
+        await sleep(700);
+        attempt = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: buildRequestBody(true),
+        });
+      }
+
       if (attempt.ok) {
         upstream = attempt;
         break;
@@ -154,7 +169,10 @@ export default async function handler(req, res) {
 
       lastStatus = attempt.status;
       lastErrText = await attempt.text().catch(() => '');
-      if (attempt.status !== 404) {
+
+      // Retry with the NEXT model in the chain on 404 (not found), 503 (overloaded), 429 (rate-limited), or 500/502!
+      const isRetryableOnNextModel = [404, 429, 500, 502, 503].includes(attempt.status);
+      if (!isRetryableOnNextModel) {
         break;
       }
     }
