@@ -6,6 +6,7 @@ export interface ParseResult {
   elements: GivenElement[];
   recognizedSummary: string[];
   warnings: string[];
+  frontBottomEdge?: 'AB' | 'AD' | 'BC' | 'CD' | 'other';
 }
 
 /**

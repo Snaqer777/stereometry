@@ -374,6 +374,20 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
   const sectionSegments: SectionSegment[] = [];
   const auxLines: AuxiliaryLine[] = [];
   const completedFaces = new Set<string>();
+  const stepSegmentsEqual = (a: { p1: Vec3; p2: Vec3 }, b: { p1: Vec3; p2: Vec3 }): boolean => {
+    return (
+      (samePoint(a.p1, b.p1, 1e-3) && samePoint(a.p2, b.p2, 1e-3)) ||
+      (samePoint(a.p1, b.p2, 1e-3) && samePoint(a.p2, b.p1, 1e-3))
+    );
+  };
+  // Mark any co-edge duplicate faces whenever a segment is added so we never emit duplicate steps!
+  const markEquivalentFacesCompleted = (seg: SectionSegment) => {
+    for (const [fId, ex] of exactFaceSegments.entries()) {
+      if (stepSegmentsEqual(seg, ex)) {
+        completedFaces.add(fId);
+      }
+    }
+  };
 
   // Step 1: Initial condition
   steps.push({
@@ -504,6 +518,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
               };
               sectionSegments.push(seg);
               completedFaces.add(fm.face.id);
+              markEquivalentFacesCompleted(seg);
 
               const stepAuxLines: AuxiliaryLine[] = [];
               // Check if kp1 or kp2 was outside the segment p1-p2 (e.g., an external trace point or interior face point)
@@ -596,6 +611,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
               };
               sectionSegments.push(seg);
               completedFaces.add(fm.face.id);
+              markEquivalentFacesCompleted(seg);
 
               steps.push({
                 stepNumber: steps.length + 1,
@@ -653,6 +669,7 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
           };
           sectionSegments.push(seg);
           completedFaces.add(fm2.face.id);
+          markEquivalentFacesCompleted(seg);
 
           const newPtsText =
             newlyCreated.length > 0
@@ -830,8 +847,9 @@ export function buildSection(poly: PolyhedronDef, elements: GivenElement[]): Sec
           p2: p2.pos,
           faceId: fm.face.id,
         };
-        sectionSegments.push(seg);
-        completedFaces.add(fm.face.id);
+          sectionSegments.push(seg);
+          completedFaces.add(fm.face.id);
+          markEquivalentFacesCompleted(seg);
 
         steps.push({
           stepNumber: steps.length + 1,

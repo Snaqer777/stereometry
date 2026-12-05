@@ -22,7 +22,7 @@ import { ImageProblemImporter } from './components/ImageProblemImporter';
 import { ProjectionMode, StereometryCanvas } from './components/StereometryCanvas';
 import { PROBLEM_PRESETS } from './data/presets';
 import { getSavedGeminiKey, parseWithAI } from './engine/aiParser';
-import { POLYHEDRA, POLYHEDRON_LIST } from './engine/polyhedra';
+import { BaseOrientation, getOrientedPolyhedron, POLYHEDRA, POLYHEDRON_LIST } from './engine/polyhedra';
 import { buildSection } from './engine/sectionBuilder';
 import { parseProblemTextLocal } from './engine/textParser';
 import { GivenElement, PolyhedronType } from './types/geometry';
@@ -35,6 +35,7 @@ interface UrlStatePayload {
   p: PolyhedronType;
   e: GivenElement[];
   t?: string;
+  o?: BaseOrientation;
 }
 
 function decodeStateFromHash(): UrlStatePayload | null {
@@ -66,6 +67,9 @@ export function App() {
   const [polyType, setPolyType] = useState<PolyhedronType>(
     initialUrlState?.p || defaultPreset.polyhedronType
   );
+  const [baseOrientation, setBaseOrientation] = useState<BaseOrientation>(
+    initialUrlState?.o || 'AB_front'
+  );
   const [elements, setElements] = useState<GivenElement[]>(
     initialUrlState?.e || defaultPreset.elements
   );
@@ -74,7 +78,10 @@ export function App() {
   );
 
   // Camera & view controls
-  const polyhedron = POLYHEDRA[polyType];
+  const polyhedron = useMemo(
+    () => getOrientedPolyhedron(polyType, baseOrientation),
+    [polyType, baseOrientation]
+  );
   const [projectionMode, setProjectionMode] = useState<ProjectionMode>('3d_interactive');
   const [azimuth, setAzimuth] = useState<number>(polyhedron.defaultCamera.azimuth);
   const [elevation, setElevation] = useState<number>(polyhedron.defaultCamera.elevation);
@@ -296,6 +303,7 @@ export function App() {
       p: polyType,
       e: elements,
       t: problemText,
+      o: baseOrientation,
     });
     window.history.replaceState(null, '', hash);
     const fullUrl = window.location.href;
@@ -486,6 +494,40 @@ export function App() {
                     </div>
                   </div>
 
+                  {(polyType === 'cube' ||
+                    polyType === 'parallelepiped' ||
+                    polyType === 'quad_pyramid') && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                        Раскладка вершин основания (как на вашем чертеже):
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setBaseOrientation('AB_front')}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                            baseOrientation === 'AB_front'
+                              ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          Спереди ребро AB
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBaseOrientation('AD_front')}
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                            baseOrientation === 'AD_front'
+                              ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          Спереди ребро AD
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="rounded-xl bg-indigo-50/60 border border-indigo-100 p-3 text-xs text-indigo-950 leading-relaxed">
                     <strong>Как задать точки:</strong> просто кликайте мышкой или пальцем прямо по рёбрам или вершинам многогранника на чертеже справа! Ниже можно точно настроить положение каждой точки.
                   </div>
@@ -591,12 +633,20 @@ export function App() {
               {activeTab === 'image' && (
                 <ImageProblemImporter
                   currentPolyType={polyType}
+                  baseOrientation={baseOrientation}
                   onSelectPolyType={handlePolyhedronChange}
-                  onApplyParsedProblem={(newPoly, newEls, summary) => {
+                  onChangeOrientation={setBaseOrientation}
+                  onClearElements={() => setElements([])}
+                  onApplyParsedProblem={(newPoly, newEls, summary, detectedOrientation) => {
                     if (newPoly !== polyType) {
                       setPolyType(newPoly);
                       setAzimuth(POLYHEDRA[newPoly].defaultCamera.azimuth);
                       setElevation(POLYHEDRA[newPoly].defaultCamera.elevation);
+                    }
+                    if (detectedOrientation) {
+                      setBaseOrientation(detectedOrientation);
+                      // Switch to textbook 2D projection automatically when matching a textbook drawing!
+                      setProjectionMode('textbook_oblique');
                     }
                     setElements(newEls);
                     if (summary) setProblemText(summary);
