@@ -181,13 +181,14 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
           let finalPreviewUrl = rawDataUrl;
 
           if (markers.length >= 2) {
-            markersHint = `На изображении обнаружено ровно ${markers.length} цветных точек сечения:\n` +
+            markersHint =
+              `На изображении обнаружено ровно ${markers.length} цветных точек сечения:\n` +
               markers
                 .map(
                   (m) =>
                     `- Бирка [#${m.index}]: ${m.colorDesc} кружок в точке (x=${Math.round(
                       m.normX * 100
-                    )}%, y=${Math.round(m.normY * 100)}% от верхнего левого угла)`
+                    )}%, y=${Math.round(m.normY * 100)}%) — ${m.lineOrientationDesc}`
                 )
                 .join('\n');
             // Show annotated preview so the student also sees that their colored dots #1, #2, #3 were locked on!

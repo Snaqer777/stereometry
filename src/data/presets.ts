@@ -166,17 +166,17 @@ export const PROBLEM_PRESETS: ProblemPreset[] = [
     },
   },
   {
-    id: 'parallelepiped-parallel-diag',
+      id: 'parallelepiped-parallel-diag',
     title: 'Сечение параллельно диагонали BD₁ (через точки M и N)',
     category: 'Параллелепипед',
     difficulty: 'Продвинутый',
     problemText:
-      'В прямоугольном параллелепипеде ABCDA₁B₁C₁D₁ точки M и N — середины рёбер A₁D₁ и B₁C₁. Постройте сечение параллелепипеда плоскостью, проходящей через точки M и N параллельно прямой BD₁.',
+      'В прямоугольном параллелепипеде ABCDA₁B₁C₁D₁ точки M и N лежат на рёбрах A₁D₁ и D₁C₁. Постройте сечение параллелепипеда плоскостью, проходящей через точки M и N параллельно прямой BD₁.',
     polyhedronType: 'parallelepiped',
     taskType: 'section',
     elements: [
       { kind: 'edge_point', id: 'p-m', label: 'M', edgeId: 'A1-D1', v1: 'A1', v2: 'D1', ratio: 0.5 },
-      { kind: 'edge_point', id: 'p-n', label: 'N', edgeId: 'B1-C1', v1: 'B1', v2: 'C1', ratio: 0.5 },
+      { kind: 'edge_point', id: 'p-n', label: 'N', edgeId: 'C1-D1', v1: 'D1', v2: 'C1', ratio: 0.67 },
       {
         kind: 'parallel_line',
         id: 'par-bd1',

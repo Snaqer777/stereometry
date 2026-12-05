@@ -6,6 +6,7 @@ export interface DetectedColorMarker {
   normY: number; // 0..1
   pixelCount: number;
   colorDesc: string;
+  lineOrientationDesc: string; // e.g. "на ГОРИЗОНТАЛЬНОМ ребре (~0°)" or "на НАКЛОННОМ/КОСОМ ребре (~42°)"
 }
 
 /**
@@ -180,6 +181,65 @@ export function detectAndAnnotateColoredDots(sourceCanvas: HTMLCanvasElement): {
     return 'цветной';
   };
 
+  // Helper: inspect dark wireframe pixels around (cx, cy) (radius 6..26px) to determine
+  // whether the black polyhedron edge passing through this dot is HORIZONTAL (~0°), VERTICAL (~90°), or SLANTED/OBLIQUE (~25°..65°)!
+  const detectLocalEdgeOrientation = (cx: number, cy: number): string => {
+    let bestAngleDeg = -1;
+    let bestScore = 0;
+
+    // Test candidate directions from 0° to 175° every 5°: count dark pixels along the line through (cx, cy) on BOTH sides!
+    for (let deg = 0; deg < 180; deg += 5) {
+      const rad = (deg * Math.PI) / 180;
+      const dx = Math.cos(rad);
+      const dy = Math.sin(rad);
+      let posHits = 0;
+      let negHits = 0;
+
+      for (let r = 6; r <= 26; r++) {
+        for (const sign of [1, -1]) {
+          const px = Math.round(cx + sign * dx * r);
+          const py = Math.round(cy + sign * dy * r);
+          if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) continue;
+          // Check 3x3 tiny patch for 1px thin black line
+          let darkFound = false;
+          for (let oy = -1; oy <= 1 && !darkFound; oy++) {
+            for (let ox = -1; ox <= 1 && !darkFound; ox++) {
+              const idx4 = ((py + oy) * w + (px + ox)) * 4;
+              const pr = data[idx4];
+              const pg = data[idx4 + 1];
+              const pb = data[idx4 + 2];
+              // Dark wireframe pixel (low luminance, low saturation)
+              if (pr < 115 && pg < 115 && pb < 115) {
+                darkFound = true;
+              }
+            }
+          }
+          if (darkFound) {
+            if (sign > 0) posHits++;
+            else negHits++;
+          }
+        }
+      }
+      // Must continue on both sides of an interior edge point (or strongly on one side for a vertex)
+      const total = posHits + negHits + Math.min(posHits, negHits);
+      if (total > bestScore) {
+        bestScore = total;
+        bestAngleDeg = deg;
+      }
+    }
+
+    if (bestScore < 10 || bestAngleDeg < 0) {
+      return 'уточните ребро по подписям вершин';
+    }
+    if (bestAngleDeg <= 14 || bestAngleDeg >= 166) {
+      return 'лежит строго на ГОРИЗОНТАЛЬНОМ ребре (0°, например A1B1, D1C1, AB или DC)';
+    }
+    if (bestAngleDeg >= 76 && bestAngleDeg <= 104) {
+      return 'лежит строго на ВЕРТИКАЛЬНОМ боковом ребре (90°, например AA1, BB1, CC1 или DD1)';
+    }
+    return 'лежит на НАКЛОННОМ (косом) ребре, уходящем вглубь/вверх под углом (например A1D1, B1C1, AD, BC или ребро пирамиды)';
+  };
+
   const outCanvas = document.createElement('canvas');
   outCanvas.width = w;
   outCanvas.height = h;
@@ -193,6 +253,7 @@ export function detectAndAnnotateColoredDots(sourceCanvas: HTMLCanvasElement): {
     const avgG = Math.round(c.sumG / c.count);
     const avgB = Math.round(c.sumB / c.count);
     const num = idx + 1;
+    const lineOrientationDesc = detectLocalEdgeOrientation(cx, cy);
 
     // Draw a crisp highlight ring around the dot WITHOUT covering the nearby letter label!
     const ringRadius = Math.max(13, Math.round(Math.min(w, h) * 0.038));
@@ -231,6 +292,7 @@ export function detectAndAnnotateColoredDots(sourceCanvas: HTMLCanvasElement): {
       normY: +(cy / h).toFixed(3),
       pixelCount: c.count,
       colorDesc: describeColor(avgR, avgG, avgB),
+      lineOrientationDesc,
     };
   });
 

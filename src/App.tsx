@@ -908,13 +908,45 @@ export function App() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white">
                                 {el.label}
                               </span>
-                              <span className="text-xs font-semibold text-slate-800">
-                                На ребре {v1L}
-                                {v2L}
-                              </span>
+                              <select
+                                value={el.edgeId}
+                                onChange={(e) => {
+                                  const nextEdge = polyhedron.edges.find(
+                                    (ed) => ed.id === e.target.value
+                                  );
+                                  if (!nextEdge) return;
+                                  setElements((prev) =>
+                                    prev.map((item) =>
+                                      item.id === el.id && item.kind === 'edge_point'
+                                        ? {
+                                            ...item,
+                                            edgeId: nextEdge.id,
+                                            v1: nextEdge.v1,
+                                            v2: nextEdge.v2,
+                                          }
+                                        : item
+                                    )
+                                  );
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-800 hover:border-indigo-300 focus:border-indigo-500 focus:outline-none cursor-pointer"
+                                title="Сменить ребро для этой точки"
+                              >
+                                {polyhedron.edges.map((ed) => {
+                                  const ev1 =
+                                    polyhedron.vertices.find((v) => v.id === ed.v1)?.label || ed.v1;
+                                  const ev2 =
+                                    polyhedron.vertices.find((v) => v.id === ed.v2)?.label || ed.v2;
+                                  return (
+                                    <option key={ed.id} value={ed.id}>
+                                      Ребро {ev1}
+                                      {ev2}
+                                    </option>
+                                  );
+                                })}
+                              </select>
                             </div>
                             <div className="flex items-center gap-1">
                               {[
