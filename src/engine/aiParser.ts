@@ -220,26 +220,40 @@ export async function parseWithAI(params: {
     });
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-    effectiveKey
-  )}`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
-    }),
+  const candidateModels = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-2.5-flash'];
+  const requestBody = JSON.stringify({
+    system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    },
   });
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`Ошибка Gemini API (${response.status}): ${errText.slice(0, 180) || 'проверьте API-ключ'}`);
+  let response: Response | null = null;
+  let lastStatus = 500;
+  let lastErrText = '';
+
+  for (const modelName of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+      effectiveKey
+    )}`;
+    const attempt = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: requestBody,
+    });
+    if (attempt.ok) {
+      response = attempt;
+      break;
+    }
+    lastStatus = attempt.status;
+    lastErrText = await attempt.text().catch(() => '');
+    if (attempt.status !== 404) break;
+  }
+
+  if (!response) {
+    throw new Error(`Ошибка Gemini API (${lastStatus}): ${lastErrText.slice(0, 180) || 'проверьте API-ключ'}`);
   }
 
   const data = await response.json();
