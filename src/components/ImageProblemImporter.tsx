@@ -260,7 +260,13 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     const edge = poly.edges.find((e) => e.id === selectedEdgeId) || poly.edges[0];
     if (!edge) return;
     const labels = ['M', 'N', 'K', 'P', 'E', 'F'];
-    const used = new Set(stagedElements.map((s) => (s.kind !== 'parallel_edge' ? s.label : '')));
+    const used = new Set(
+      stagedElements.map((s) =>
+        s.kind !== 'parallel_edge' && s.kind !== 'parallel_line' && s.kind !== 'given_line'
+          ? s.label
+          : ''
+      )
+    );
     const lbl = labels.find((l) => !used.has(l)) || `M${stagedElements.length + 1}`;
     const next: GivenElement[] = [
       ...stagedElements,

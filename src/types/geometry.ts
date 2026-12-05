@@ -111,6 +111,13 @@ export type GivenElement =
       v2: string;
     }
   | {
+      kind: 'parallel_line';
+      id: string;
+      p1: PointSpec;
+      p2: PointSpec;
+      label?: string; // e.g. "BD1", "AC", "MN"
+    }
+  | {
       kind: 'given_line';
       id: string;
       p1: PointSpec;
