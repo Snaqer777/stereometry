@@ -43,12 +43,18 @@ function projectPoint(
     const k = 0.42;
     const x2d = p.x - k * p.z * Math.cos(alpha);
     const y2d = -(p.y - k * p.z * Math.sin(alpha));
-    // Exact orthographic view ray direction (so front/back dashed edges match textbook 100%):
-    // Points along (+k*cos(alpha), +k*sin(alpha), -1) project to same (x2d, y2d), and larger Z is closer to viewer,
-    // therefore vector pointing toward viewer is (-k*cos(alpha), -k*sin(alpha), +1)!
+    // Exact orthographic view ray direction:
+    // Notice (dx, dy, dz) = (+k*cos(a), +k*sin(a), +1) projects to (0, 0):
+    //   dx - k*dz*cos(a) = 0,  dy - k*dz*sin(a) = 0!
+    // And larger Z (+1) is closer to the viewer!
+    // Therefore viewer is strictly in direction (+k*cos(a), +k*sin(a), +1):
+    //   +Z (front face) -> dot > 0 (VISIBLE)
+    //   +X (right face DD1C1C) -> dot > 0 (VISIBLE)
+    //   +Y (top face A1B1C1D1) -> dot > 0 (VISIBLE)
+    //   -X (left face ABB1A1), -Y (bottom ABCD), -Z (back BCC1B1) -> dot < 0 (HIDDEN / DASHED)!
     const viewDir = {
-      x: -k * Math.cos(alpha),
-      y: -k * Math.sin(alpha),
+      x: k * Math.cos(alpha),
+      y: k * Math.sin(alpha),
       z: 1,
     };
     const len = length(viewDir);
@@ -387,6 +393,16 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
     }
   };
 
+  const sameSegment3D = (
+    p1: Vec3,
+    p2: Vec3,
+    q1: Vec3,
+    q2: Vec3
+  ): boolean => {
+    const d = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    return (d(p1, q1) < 1e-3 && d(p2, q2) < 1e-3) || (d(p1, q2) < 1e-3 && d(p2, q1) < 1e-3);
+  };
+
   // Compute smart outward label offset from polyhedron center
   const getLabelOffset = (p2D: Vec2, distPx = 17): Vec2 => {
     const dx = p2D.x - sceneLayout.polyCenter2D.x;
@@ -493,6 +509,11 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
         {/* Polyhedron BACK (hidden/dashed) edges */}
         {polyhedron.edges
           .filter((e) => !sceneLayout.edgeVisibility.get(e.id))
+          .filter((e) => {
+            const p1 = vMap.get(e.v1)!;
+            const p2 = vMap.get(e.v2)!;
+            return !visibleData.segments.some((seg) => sameSegment3D(p1, p2, seg.p1, seg.p2));
+          })
           .map((edge) => {
             const a = sceneLayout.toScreen(vMap.get(edge.v1)!);
             const b = sceneLayout.toScreen(vMap.get(edge.v2)!);
@@ -514,6 +535,11 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
         {/* Polyhedron FRONT (visible/solid) edges */}
         {polyhedron.edges
           .filter((e) => sceneLayout.edgeVisibility.get(e.id))
+          .filter((e) => {
+            const p1 = vMap.get(e.v1)!;
+            const p2 = vMap.get(e.v2)!;
+            return !visibleData.segments.some((seg) => sameSegment3D(p1, p2, seg.p1, seg.p2));
+          })
           .map((edge) => {
             const a = sceneLayout.toScreen(vMap.get(edge.v1)!);
             const b = sceneLayout.toScreen(vMap.get(edge.v2)!);
@@ -550,18 +576,25 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
           );
         })}
 
-        {/* Constructed Section Segments (solid if visible on ANY incident front face, dashed otherwise) */}
+        {/* Constructed Section Segments (solid if midpoint lies on ANY front-facing face, dashed otherwise) */}
         {visibleData.segments.map((seg) => {
           const a = sceneLayout.toScreen(seg.p1);
           const b = sceneLayout.toScreen(seg.p2);
-          // Check if segment lies on an edge or face that is front-facing
+          const mid = {
+            x: (seg.p1.x + seg.p2.x) * 0.5,
+            y: (seg.p1.y + seg.p2.y) * 0.5,
+            z: (seg.p1.z + seg.p2.z) * 0.5,
+          };
+          // A segment is visible on the polyhedron iff at least one front-facing face plane contains BOTH endpoints!
           const isFront =
             sceneLayout.frontFaces.has(seg.faceId) ||
             polyhedron.faces.some((f) => {
               if (!sceneLayout.frontFaces.has(f.id)) return false;
-              const hasP1 = f.vertices.some((vid) => vid === seg.p1Label || polyhedron.vertices.find((v) => v.id === vid)?.label === seg.p1Label);
-              const hasP2 = f.vertices.some((vid) => vid === seg.p2Label || polyhedron.vertices.find((v) => v.id === vid)?.label === seg.p2Label);
-              return hasP1 && hasP2;
+              const n = getFaceNormal(polyhedron, f);
+              const f0 = vMap.get(f.vertices[0])!;
+              return Math.abs(dot(sub(mid, f0), n)) < 1e-3 &&
+                Math.abs(dot(sub(seg.p1, f0), n)) < 1e-3 &&
+                Math.abs(dot(sub(seg.p2, f0), n)) < 1e-3;
             });
           return (
             <line
