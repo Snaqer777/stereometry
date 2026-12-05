@@ -408,19 +408,68 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     }
   }
 
-  // Parallel to edge
-  const parallelRegex = /параллельн[оаы]\s+(?:ребру\s+|прямой\s+|стороне\s+)?([A-Za-zА-Яа-я0-9]{2,4})\b/gi;
+  // Parallel to plane/face (e.g. "параллельно плоскости ABC", "параллельно грани BCC1B1", "параллельно плоскости B1MN")
+  const parallelPlaneRegex =
+    /параллельн[оаы]\s+(?:плоскости|грани|основанию)\s*\(?([A-Za-zА-Яа-я0-9]{3,8})\)?/gi;
+  while ((m = parallelPlaneRegex.exec(text)) !== null) {
+    const plPts = splitPlaneToken(m[1], knownNamesSet);
+    if (plPts && plPts.length >= 3) {
+      const sp0 = namedPointSpecs.get(plPts[0])!;
+      const sp1 = namedPointSpecs.get(plPts[1])!;
+      const sp2 = namedPointSpecs.get(plPts[2])!;
+      elements.push(
+        {
+          kind: 'parallel_line',
+          id: `parsed-par-pl1-${plPts[0]}-${plPts[1]}`,
+          p1: sp0,
+          p2: sp1,
+          label: `${plPts[0]}${plPts[1]}`,
+        },
+        {
+          kind: 'parallel_line',
+          id: `parsed-par-pl2-${plPts[0]}-${plPts[2]}`,
+          p1: sp0,
+          p2: sp2,
+          label: `${plPts[0]}${plPts[2]}`,
+        }
+      );
+      recognizedSummary.push(`Параллельно плоскости (${plPts.join('')})`);
+    }
+  }
+  // Supports: "параллельно прямой BD1", "параллельно прямым AC и BD1", "параллельно рёбрам AB и CC1"
+  const parallelRegex =
+    /параллельн[оаы]\s+(?:ребру\s+|рёбрам\s+|ребрам\s+|прямой\s+|прямым\s+|диагонали\s+|диагоналям\s+|стороне\s+|отрезку\s+)?([A-Za-zА-Яа-я0-9]{2,4}(?:\s*(?:и|,)\s*[A-Za-zА-Яа-я0-9]{2,4})*)/gi;
   while ((m = parallelRegex.exec(text)) !== null) {
-    const edgeTok = splitEdgeToken(m[1], poly);
-    if (edgeTok) {
-      elements.push({
-        kind: 'parallel_edge',
-        id: `parsed-par-${edgeTok.edgeId}`,
-        edgeId: edgeTok.edgeId,
-        v1: edgeTok.v1,
-        v2: edgeTok.v2,
-      });
-      recognizedSummary.push(`Параллельно ребру ${edgeTok.v1}${edgeTok.v2}`);
+    const lineTokens = m[1]
+      .split(/,|и/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const lt of lineTokens) {
+      const edgeTok = splitEdgeToken(lt, poly);
+      if (edgeTok) {
+        elements.push({
+          kind: 'parallel_edge',
+          id: `parsed-par-${edgeTok.edgeId}-${elements.length}`,
+          edgeId: edgeTok.edgeId,
+          v1: edgeTok.v1,
+          v2: edgeTok.v2,
+        });
+        recognizedSummary.push(`Параллельно ребру ${edgeTok.v1}${edgeTok.v2}`);
+      } else {
+        const pair = splitTwoPointToken(lt, knownNamesSet);
+        if (pair) {
+          const p1 = namedPointSpecs.get(pair[0])!;
+          const p2 = namedPointSpecs.get(pair[1])!;
+          elements.push({
+            kind: 'parallel_line',
+            id: `parsed-par-line-${pair[0]}-${pair[1]}-${elements.length}`,
+            p1,
+            p2,
+            label: `${pair[0]}${pair[1]}`,
+          });
+          recognizedSummary.push(`Параллельно прямой ${pair[0]}${pair[1]}`);
+        }
+      }
     }
   }
 

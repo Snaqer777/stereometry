@@ -130,10 +130,9 @@ export function App() {
   } | null>(null);
   const [isAiParsingText, setIsAiParsingText] = useState<boolean>(false);
 
-  // Parallel edge selector in constructor
-  const [parallelEdgeSelection, setParallelEdgeSelection] = useState<string>(
-    polyhedron.edges[0]?.id || ''
-  );
+  // Parallel line selector in constructor (any two vertices — edges, face diagonals, or space diagonals like BD1)
+  const [parV1, setParV1] = useState<string>(polyhedron.vertices[1]?.id || 'B');
+  const [parV2, setParV2] = useState<string>(polyhedron.vertices[polyhedron.vertices.length - 1]?.id || 'D1');
 
   // Copy/share feedback
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
@@ -171,7 +170,8 @@ export function App() {
     const nextPoly = POLYHEDRA[newType];
     setAzimuth(nextPoly.defaultCamera.azimuth);
     setElevation(nextPoly.defaultCamera.elevation);
-    setParallelEdgeSelection(nextPoly.edges[0]?.id || '');
+    setParV1(nextPoly.vertices[1]?.id || nextPoly.vertices[0]?.id || '');
+    setParV2(nextPoly.vertices[nextPoly.vertices.length - 1]?.id || '');
 
     // Load a default preset for that polyhedron so student immediately sees a valid example
     const matchingPreset = PROBLEM_PRESETS.find(
@@ -209,7 +209,9 @@ export function App() {
     const used = new Set<string>([
       ...polyhedron.vertices.map((v) => v.label),
       ...currentEls.map((el) =>
-        el.kind !== 'parallel_edge' && el.kind !== 'given_line' ? el.label : ''
+        el.kind !== 'parallel_edge' && el.kind !== 'parallel_line' && el.kind !== 'given_line'
+          ? el.label
+          : ''
       ),
     ]);
     for (const c of POINT_NAME_POOL) {
@@ -274,20 +276,21 @@ export function App() {
     });
   };
 
-  const handleAddParallelEdge = () => {
-    const edge = polyhedron.edges.find((e) => e.id === parallelEdgeSelection);
-    if (!edge) return;
+  const handleAddParallelLine = () => {
+    if (!parV1 || !parV2 || parV1 === parV2) return;
+    setTaskType('section');
+    const v1L = polyhedron.vertices.find((v) => v.id === parV1)?.label || parV1;
+    const v2L = polyhedron.vertices.find((v) => v.id === parV2)?.label || parV2;
     setElements((prev) => {
-      if (prev.some((el) => el.kind === 'parallel_edge' && el.edgeId === edge.id)) return prev;
       const base = prev.length >= 3 ? prev.slice(1) : prev;
       return [
         ...base,
         {
-          kind: 'parallel_edge',
-          id: `par-${edge.id}-${Date.now()}`,
-          edgeId: edge.id,
-          v1: edge.v1,
-          v2: edge.v2,
+          kind: 'parallel_line',
+          id: `par-line-${parV1}-${parV2}-${Date.now()}`,
+          p1: { kind: 'vertex', vertexId: parV1 },
+          p2: { kind: 'vertex', vertexId: parV2 },
+          label: `${v1L}${v2L}`,
         },
       ];
     });
@@ -598,34 +601,42 @@ export function App() {
                     <strong>Как задать точки:</strong> просто кликайте мышкой или пальцем прямо по рёбрам или вершинам многогранника на чертеже справа! Ниже можно точно настроить положение каждой точки.
                   </div>
 
-                  {/* Optional parallel edge rule */}
+                  {/* Optional parallel line/edge/diagonal rule */}
                   <div className="pt-1 border-t border-slate-100">
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Дополнительно: условие параллельности ребру
+                      Дополнительно: параллельно прямой / диагонали / ребру
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex items-center gap-1.5">
                       <select
-                        value={parallelEdgeSelection}
-                        onChange={(e) => setParallelEdgeSelection(e.target.value)}
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                        value={parV1}
+                        onChange={(e) => setParV1(e.target.value)}
+                        className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-800"
                       >
-                        {polyhedron.edges.map((e) => {
-                          const v1L = polyhedron.vertices.find((v) => v.id === e.v1)?.label || e.v1;
-                          const v2L = polyhedron.vertices.find((v) => v.id === e.v2)?.label || e.v2;
-                          return (
-                            <option key={e.id} value={e.id}>
-                              Параллельно ребру {v1L}
-                              {v2L}
-                            </option>
-                          );
-                        })}
+                        {polyhedron.vertices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-xs text-slate-400">—</span>
+                      <select
+                        value={parV2}
+                        onChange={(e) => setParV2(e.target.value)}
+                        className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-800"
+                      >
+                        {polyhedron.vertices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
                       </select>
                       <button
                         type="button"
-                        onClick={handleAddParallelEdge}
-                        className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                        onClick={handleAddParallelLine}
+                        disabled={parV1 === parV2}
+                        className="flex-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 cursor-pointer"
                       >
-                        + Добавить ∥
+                        + Параллельно ∥
                       </button>
                     </div>
                   </div>
@@ -1007,6 +1018,32 @@ export function App() {
                             </span>
                             <span className="text-xs font-semibold text-slate-800">
                               Задана прямая {lineTxt}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setElements((prev) => prev.filter((i) => i.id !== el.id))}
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    if (el.kind === 'parallel_line') {
+                      const lineTxt = el.label || 'прямой';
+                      return (
+                        <div
+                          key={el.id}
+                          className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                              ∥
+                            </span>
+                            <span className="text-xs font-semibold text-indigo-950">
+                              Плоскость параллельна прямой {lineTxt}
                             </span>
                           </div>
                           <button

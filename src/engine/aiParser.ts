@@ -8,7 +8,7 @@ import {
   TwoPlanesTaskSpec,
 } from '../types/geometry';
 import { findEdgeByVertices, POLYHEDRA } from './polyhedra';
-import { normalizeVertexToken, ParseResult } from './textParser';
+import { normalizeVertexToken, parseProblemTextLocal, ParseResult } from './textParser';
 
 const STORAGE_KEY = 'stereometry_gemini_api_key';
 
@@ -31,40 +31,47 @@ export function saveGeminiKey(key: string): void {
   }
 }
 
-const SYSTEM_INSTRUCTION = `Ты — высокоточный математический и визуальный парсер стереометрических задач 10 класса на построение сечений многогранников.
-Твоя задача — перевести текст условия задачи ИЛИ изображение готового чертежа в строгий JSON.
+const SYSTEM_INSTRUCTION = `Ты — высокоточный математический и визуальный парсер стереометрических задач 10 класса.
+Твоя задача — перевести текст условия задачи И/ИЛИ изображение готового чертежа в строгий JSON (ОБЪЕДИНЯЯ данные с картинки и из текста условия!).
+
+АВТОМАТИЧЕСКОЕ ОПРЕДЕЛЕНИЕ ТИПА ЗАДАЧИ ("taskType"):
+1. "section" (по умолчанию) — построить сечение многогранника плоскостью. В массив "points" включаются ВСЕ условия, задающие секущую плоскость:
+   - Вершина: { "kind": "vertex", "vertexId": "A" }
+   - Точка на ребре: { "kind": "edge", "label": "M", "v1": "A1", "v2": "D1", "ratio": 0.5 }
+   - Секущая плоскость ПРОХОДИТ ЧЕРЕЗ прямую/диагональ/отрезок: { "kind": "given_line", "p1": <PointSpec>, "p2": <PointSpec>, "label": "AC" }
+   - Секущая плоскость ПАРАЛЛЕЛЬНА любой прямой, диагонали (например BD1, AC, B1C, MN) или ребру:
+     { "kind": "parallel_line", "p1": <PointSpec>, "p2": <PointSpec>, "label": "BD1" }
+     (если параллельна ДВУМ прямым или ПЛОСКОСТИ, например плоскости (AB1D1), передай ДВА объекта "parallel_line" для двух прямых этой плоскости!).
+   ОСОБО ВАЖНО ДЛЯ КОМБИНИРОВАННЫХ ЗАДАЧ (текст + чертёж):
+   Если на чертеже отмечены 2 точки (например, M на A1D1 и N на B1C1), а в тексте написано «параллельно прямой BD1» — ты ОБЯЗАН вернуть в массиве "points" ОБЕ точки M, N И условие параллельности { "kind": "parallel_line", "p1": { "kind": "vertex", "vertexId": "B" }, "p2": { "kind": "vertex", "vertexId": "D1" }, "label": "BD1" }!
+
+2. "line_plane_intersection" — если просят найти ТОЧКУ ПЕРЕСЕЧЕНИЯ ПРЯМОЙ С ПЛОСКОСТЬЮ! Заполни "linePlaneSpec": { "lineP1": <PointSpec>, "lineP2": <PointSpec>, "planePoints": [<PointSpec>, <PointSpec>, <PointSpec>], "planeLabel": "(ABC)" }.
+
+3. "planes_intersection" — если просят найти ЛИНИЮ ПЕРЕСЕЧЕНИЯ ДВУХ ПЛОСКОСТЕЙ! Заполни "twoPlanesSpec": { "plane1Points": [...], "plane1Label": "(MNK)", "plane2Points": [...], "plane2Label": "(ABC)" }.
+
+Формат <PointSpec>:
+- Вершина многогранника: { "kind": "vertex", "vertexId": "B" }
+- Точка на ребре v1-v2: { "kind": "edge", "label": "M", "v1": "A", "v2": "A1", "ratio": 0.5 }
 
 КРИТИЧЕСКИ ВАЖНЫЕ ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЙ ЧЕРТЕЖЕЙ:
-1. Внимательно смотри на ВСЕ точки и кружки на чертеже!
-2. Часто на готовых чертежах все вершины многогранника подписаны буквами с обычными ЧЁРНЫМИ точками, а ТОЧКИ СЕЧЕНИЯ (обычно ровно 3 штуки) ВЫДЕЛЕНЫ ОСОБЫМ ЦВЕТОМ (розовым, красным, малиновым, синим, зелёным, оранжевым), либо полым кружком, либо увеличенным маркером!
-3. Если цветным кружком (например, розовым/красным) выделена САМА ВЕРШИНА многогранника (например, A, D, B1), обязательно запиши её как { "kind": "vertex", "vertexId": "A" }! Обычные чёрные невыделенные вершины каркаса записывать НЕ НАДО!
-4. Если точка отмечена на середине или внутри ребра (с отдельной буквой M, N, K, P, E, F или просто цветной точкой без буквы на ребре), запиши её как { "kind": "edge", "label": "...", "v1": "...", "v2": "...", "ratio": ... }, оценив визуально долю расстояния от v1 к v2 (0.5 — середина, 0.33 — ближе к v1, 0.67 — ближе к v2).
-5. СТРОГО ЗАПРЕЩЕНО выдумывать или добавлять точки, которых нет среди выделенных точек сечения на картинке! Если выделены ровно 3 точки (например, вершины A, D и B1), верни РОВНО эти 3 точки!
-6. Определи ориентацию чертежа ("frontBottomEdge") для куба, параллелепипеда и четырёхугольной пирамиды: какое горизонтальное ребро нижнего основания находится СПЕРЕДИ на переднем плане (ближе к зрителю, нарисовано сплошной линией внизу спереди):
-   - "AB" (слева спереди A, справа спереди B, а D и C сзади)
-   - "AD" (слева спереди A, справа спереди D, а B и C сзади — очень частый вариант на русских чертежах!)
-   - "BC" или "CD" или "other".
+1. На готовых чертежах все вершины каркаса отмечены обычными ЧЁРНЫМИ точками, а заданные точки ВЫДЕЛЕНЫ ЦВЕТОМ (красным, розовым, малиновым, синим, зелёным, оранжевым) или бирками [#1], [#2], [#3]!
+2. Если цветным кружком выделена САМА ВЕРШИНА (например, A, D, B1), запиши { "kind": "vertex", "vertexId": "A" }. Обычные чёрные невыделенные вершины НЕ записывай!
+3. Поле "frontBottomEdge" для куба, параллелепипеда и четырёхугольной пирамиды: "AB" (спереди ребро AB) или "AD" (спереди ребро AD).
 
-Допустимые типы многогранников (поле "polyhedronType"):
-- "cube": Куб ABCDA1B1C1D1 (нижнее основание ABCD, верхнее A1B1C1D1, боковые ребра AA1, BB1, CC1, DD1)
-- "parallelepiped": Прямоугольный параллелепипед ABCDA1B1C1D1
-- "tetrahedron": Тетраэдр / треугольная пирамида DABC (основание ABC, вершина D). Если на чертеже вершина S (SABC) или P (PABC), замени верхушку на D!
-- "quad_pyramid": Четырёхугольная пирамида SABCD (основание ABCD, вершина S). Если вершина P или M, замени верхушку на S!
-- "tri_prism": Треугольная призма ABCA1B1C1
-- "hex_prism": Правильная шестиугольная призма ABCDEFA1B1C1D1E1F1
+Допустимые типы многогранников ("polyhedronType"):
+"cube", "parallelepiped", "tetrahedron", "quad_pyramid", "tri_prism", "hex_prism".
 
-Верни ТОЛЬКО валидный JSON следующей структуры (без markdown-обёрток):
+Верни ТОЛЬКО валидный JSON (без markdown):
 {
   "polyhedronType": "cube" | "parallelepiped" | "tetrahedron" | "quad_pyramid" | "tri_prism" | "hex_prism",
+  "taskType": "section" | "line_plane_intersection" | "planes_intersection",
   "frontBottomEdge": "AB" | "AD" | "BC" | "CD" | "other",
-  "points": [
-    { "kind": "vertex", "vertexId": "A" },
-    { "kind": "edge", "label": "M", "v1": "A", "v2": "A1", "ratio": 0.5 },
-    { "kind": "parallel_edge", "v1": "B", "v2": "C" }
-  ],
-  "notes": "Краткое пояснение, какие именно выделенные точки распознаны"
+  "points": [ ... ],
+  "linePlaneSpec": { ... },
+  "twoPlanesSpec": { ... },
+  "notes": "Краткое пояснение на русском языке"
 }
-Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1). Кириллические буквы вершин переводи в латиницу (А -> A, В -> B, С -> C).`;
+Все индексы пиши обычной цифрой 1 латиницей (A1, B1, C1, D1).`;
 
 interface RawAIPointSpec {
   kind: 'vertex' | 'edge';
@@ -76,7 +83,7 @@ interface RawAIPointSpec {
 }
 
 interface RawAIPoint {
-  kind: 'vertex' | 'edge' | 'parallel_edge' | 'given_line';
+  kind: 'vertex' | 'edge' | 'parallel_edge' | 'parallel_line' | 'given_line';
   vertexId?: string;
   label?: string;
   v1?: string;
@@ -128,7 +135,7 @@ function normalizeRawPointSpec(raw: RawAIPointSpec | undefined, poly: Polyhedron
   return null;
 }
 
-function convertAIResponse(raw: RawAIResponse): ParseResult {
+function convertAIResponse(raw: RawAIResponse, problemText?: string): ParseResult {
   const validTypes: PolyhedronType[] = [
     'cube',
     'parallelepiped',
@@ -137,8 +144,15 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
     'tri_prism',
     'hex_prism',
   ];
-  const polyType: PolyhedronType =
+  let polyType: PolyhedronType =
     raw.polyhedronType && validTypes.includes(raw.polyhedronType) ? raw.polyhedronType : 'cube';
+
+  // If user also wrote explicit problemText, parse it locally too so we NEVER lose constraints like "параллельно прямой BD1" or taskType!
+  const localHint = problemText && problemText.trim() ? parseProblemTextLocal(problemText) : null;
+  if (localHint && !raw.polyhedronType) {
+    polyType = localHint.polyhedronType;
+  }
+
   const poly = POLYHEDRA[polyType];
   const validVerts = new Set(poly.vertices.map((v) => v.id));
 
@@ -331,7 +345,7 @@ export async function parseWithAI(params: {
       const contentType = serverRes.headers.get('content-type') || '';
       if (serverRes.ok && contentType.includes('application/json')) {
         const parsedJson: RawAIResponse = await serverRes.json();
-        return convertAIResponse(parsedJson);
+        return convertAIResponse(parsedJson, problemText);
       }
 
       if (!serverRes.ok) {
@@ -449,5 +463,5 @@ export async function parseWithAI(params: {
 
   const cleanJson = rawContent.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
   const parsed: RawAIResponse = JSON.parse(cleanJson);
-  return convertAIResponse(parsed);
+  return convertAIResponse(parsed, problemText);
 }

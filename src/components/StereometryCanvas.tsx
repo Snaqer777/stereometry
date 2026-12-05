@@ -621,6 +621,21 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
               />
             );
           }
+          if (aux.style === 'projection') {
+            return (
+              <line
+                key={aux.id}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#0284c7"
+                strokeWidth="1.9"
+                strokeDasharray="6 4"
+                strokeLinecap="round"
+              />
+            );
+          }
           return (
             <line
               key={aux.id}
