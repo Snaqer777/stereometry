@@ -170,47 +170,67 @@ export async function parseWithAI(params: {
 }): Promise<ParseResult> {
   const { apiKey, problemText, imageBase64, imageMimeType, detectedMarkersHint } = params;
 
-  // 1. Try secure backend endpoint `/api/parse` first!
-  try {
-    const customApiBase =
-      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '';
-    const endpoint = `${customApiBase.replace(/\/$/, '')}/api/parse`;
+  // 1. Try secure backend proxy endpoints in order (custom Render/Railway URL -> relative /api/parse -> Vercel fallback)
+  const envApiBase =
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '';
+  const isGitHubPages =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('github.io');
 
-    const serverRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        problemText,
-        imageBase64,
-        imageMimeType,
-        detectedMarkersHint,
-      }),
-    });
+  const candidateEndpoints: string[] = [];
+  if (envApiBase.trim()) {
+    candidateEndpoints.push(`${envApiBase.trim().replace(/\/$/, '')}/api/parse`);
+  }
+  if (!isGitHubPages) {
+    candidateEndpoints.push('/api/parse');
+  } else {
+    // Also try Vercel proxy if accessible for this user
+    candidateEndpoints.push('https://stereometry.vercel.app/api/parse');
+  }
 
-    const contentType = serverRes.headers.get('content-type') || '';
-    if (serverRes.ok && contentType.includes('application/json')) {
-      const parsedJson: RawAIResponse = await serverRes.json();
-      return convertAIResponse(parsedJson);
-    }
+  for (const endpoint of candidateEndpoints) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 25000);
 
-    if (!serverRes.ok) {
-      if (contentType.includes('application/json')) {
-        const errObj = await serverRes.json().catch(() => null);
-        if (errObj?.error === 'UPSTREAM_ERROR' || errObj?.error === 'EMPTY_AI_RESPONSE') {
-          throw new Error(errObj.message || 'Ошибка ИИ на сервере.');
-        }
-      } else if (serverRes.status === 504) {
-        throw new Error(
-          'UPSTREAM_TIMEOUT: Превышено время ожидания ответа от ИИ-сервера (504 Timeout). Попробуйте нажать «Распознать точки заново».'
-        );
+      const serverRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          problemText,
+          imageBase64,
+          imageMimeType,
+          detectedMarkersHint,
+        }),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeoutId);
+
+      const contentType = serverRes.headers.get('content-type') || '';
+      if (serverRes.ok && contentType.includes('application/json')) {
+        const parsedJson: RawAIResponse = await serverRes.json();
+        return convertAIResponse(parsedJson);
       }
-    }
-  } catch (e) {
-    if (
-      e instanceof Error &&
-      (e.message.startsWith('Ошибка Gemini API') || e.message.startsWith('UPSTREAM_TIMEOUT:'))
-    ) {
-      throw new Error(e.message.replace('UPSTREAM_TIMEOUT: ', ''));
+
+      if (!serverRes.ok) {
+        if (contentType.includes('application/json')) {
+          const errObj = await serverRes.json().catch(() => null);
+          if (errObj?.error === 'UPSTREAM_ERROR' || errObj?.error === 'EMPTY_AI_RESPONSE') {
+            throw new Error(errObj.message || 'Ошибка ИИ на сервере.');
+          }
+        } else if (serverRes.status === 504) {
+          throw new Error(
+            'UPSTREAM_TIMEOUT: Превышено время ожидания ответа от ИИ-сервера (504 Timeout). Попробуйте нажать «Распознать точки заново».'
+          );
+        }
+      }
+    } catch (e) {
+      if (
+        e instanceof Error &&
+        (e.message.startsWith('Ошибка Gemini API') || e.message.startsWith('UPSTREAM_TIMEOUT:'))
+      ) {
+        throw new Error(e.message.replace('UPSTREAM_TIMEOUT: ', ''));
+      }
+      // Otherwise network/blocked endpoint -> try next candidate!
     }
   }
 
