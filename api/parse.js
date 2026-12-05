@@ -68,28 +68,56 @@ export default async function handler(req, res) {
       });
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-      apiKey.trim()
-    )}`;
+    // Try the configured model first, with automatic fallback across latest flash aliases
+    // so future Google model deprecations never break the site!
+    const candidateModels = [
+      process.env.GEMINI_MODEL,
+      'gemini-3.8-flash',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+    ].filter(Boolean);
 
-    const upstream = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
+    const requestBody = JSON.stringify({
+      system_instruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      },
     });
 
-    if (!upstream.ok) {
-      const errText = await upstream.text().catch(() => '');
-      return res.status(upstream.status).json({
+    let upstream = null;
+    let lastErrText = '';
+    let lastStatus = 500;
+
+    for (const modelName of candidateModels) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+      const attempt = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+      });
+
+      if (attempt.ok) {
+        upstream = attempt;
+        break;
+      }
+
+      lastStatus = attempt.status;
+      lastErrText = await attempt.text().catch(() => '');
+      // Only retry next model on 404 (model deprecated / not found)
+      if (attempt.status !== 404) {
+        break;
+      }
+    }
+
+    if (!upstream) {
+      return res.status(lastStatus).json({
         error: 'UPSTREAM_ERROR',
-        message: `Ошибка Gemini API (${upstream.status}): ${errText.slice(0, 180)}`,
+        message: `Ошибка Gemini API (${lastStatus}): ${lastErrText.slice(0, 180)}`,
       });
     }
 
