@@ -117,13 +117,13 @@ function detectPolyhedronType(text: string): PolyhedronType {
   const lower = text.toLowerCase();
   if (lower.includes('шестиугольн') && lower.includes('призм')) return 'hex_prism';
   if (lower.includes('треугольн') && lower.includes('призм')) return 'tri_prism';
-  if (lower.includes('четырехугольн') || lower.includes('четырёхугольн') || lower.includes('sabcd')) {
-    if (lower.includes('пирамид') || lower.includes('sabcd')) return 'quad_pyramid';
+  if (lower.includes('четырехугольн') || lower.includes('четырёхугольн') || lower.includes('sabcd') || lower.includes('pabcd') || lower.includes('mabcd')) {
+    if (lower.includes('пирамид') || lower.includes('sabcd') || lower.includes('pabcd') || lower.includes('mabcd')) return 'quad_pyramid';
   }
   if (
     lower.includes('тетраэдр') ||
     (lower.includes('треугольн') && lower.includes('пирамид')) ||
-    lower.includes('dabc')
+    /\b[dspm]abc\b/i.test(text)
   ) {
     return 'tetrahedron';
   }
@@ -132,6 +132,27 @@ function detectPolyhedronType(text: string): PolyhedronType {
   if (lower.includes('пирамид')) return 'quad_pyramid';
   if (lower.includes('призм')) return 'tri_prism';
   return 'cube';
+}
+
+/**
+ * Remaps non-standard pyramid/tetrahedron apex letters in school problem statements:
+ * - For tetrahedron (model `DABC`): if problem uses `SABC` or `PABC`, maps apex `S`/`P` -> `D` inside uppercase vertex tokens!
+ * - For quad_pyramid (model `SABCD`): if problem uses `PABCD` or `MABCD`, maps apex `P`/`M` -> `S`!
+ */
+function remapApexNotation(src: string, polyType: PolyhedronType): string {
+  if (polyType === 'tetrahedron') {
+    if (/\bSABC\b|\bSA\b|\bSB\b|\bSC\b/.test(src) && !/\bDABC\b/.test(src)) {
+      return src.replace(/\bSABC\b/g, 'DABC').replace(/\b([ABC])S\b/g, '$1D').replace(/\bS([ABC])\b/g, 'D$1').replace(/\bS\b/g, 'D');
+    }
+    if (/\bPABC\b|\bPA\b|\bPB\b|\bPC\b/.test(src) && !/\bDABC\b/.test(src)) {
+      return src.replace(/\bPABC\b/g, 'DABC').replace(/\b([ABC])P\b/g, '$1D').replace(/\bP([ABC])\b/g, 'D$1').replace(/\bP\b/g, 'D');
+    }
+  } else if (polyType === 'quad_pyramid') {
+    if (/\bPABCD\b/.test(src) && !/\bSABCD\b/.test(src)) {
+      return src.replace(/\bPABCD\b/g, 'SABCD').replace(/\b([ABCD])P\b/g, '$1S').replace(/\bP([ABCD])\b/g, 'S$1').replace(/\bP\b/g, 'S');
+    }
+  }
+  return src;
 }
 
 const DEFAULT_POINT_NAMES = ['M', 'N', 'K', 'P', 'E', 'F', 'T'];
@@ -211,16 +232,26 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     return true;
   };
 
-  const text = rawText
+  const normalizedChars = rawText
     .replace(/₁/g, '1')
     .replace(/₂/g, '2')
     .replace(/_1/g, '1')
     .replace(/—/g, '-')
     .replace(/–/g, '-');
+  const text = remapApexNotation(normalizedChars, polyType);
+
+  // Reusable optional edge-qualifier group ("бокового ребра", "боковых рёбер", "верхних рёбер", "ребра основания", etc.)
+  // NOTE: Use (?![A-Za-zА-Яа-я0-9]) instead of \b because JS \b only works on ASCII [A-Za-z0-9_], NOT Cyrillic!
+  const EDGE_QUAL =
+    '(?:(?:бокового|боковых|боковое|нижнего|нижних|нижнее|верхнего|верхних|верхнее|соседних|противоположных)\\s+)?(?:ребра\\s+|ребро\\s+|рёбра\\s+|рёбер\\s+|ребер\\s+|стороны\\s+|сторону\\s+|сторон\\s+)?(?:основания\\s+)?';
+  const NOT_BEFORE_WORD = '(?<![A-Za-zА-Яа-яЁё0-9])';
+  const NOT_AFTER_WORD = '(?![A-Za-zА-Яа-яЁё0-9])';
 
   // 1. Extract all named edge points first (ratios, midpoints, ∈)
-  const segRatioRegex =
-    /\b([A-Za-zА-Яа-я]\d?)\s*([A-Za-zА-Яа-я])\s*:\s*\2\s*([A-Za-zА-Яа-я]\d?)\s*=\s*(\d+)\s*:\s*(\d+)/g;
+  const segRatioRegex = new RegExp(
+    `${NOT_BEFORE_WORD}([A-Za-zА-Яа-я]\\d?)\\s*([A-Za-zА-Яа-я])\\s*:\\s*\\2\\s*([A-Za-zА-Яа-я]\\d?)\\s*=\\s*(\\d+)\\s*:\\s*(\\d+)${NOT_AFTER_WORD}`,
+    'g'
+  );
   let m: RegExpExecArray | null;
   while ((m = segRatioRegex.exec(text)) !== null) {
     const v1 = normalizeVertexToken(m[1]).toUpperCase();
@@ -231,8 +262,10 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     if (p + q > 0) addEdgePoint(v1, v2, p / (p + q), ptName);
   }
 
-  const dividesRegex =
-    /(?:точк[аиу]\s+)?([A-Za-zА-Яа-я])?\s*делит\s+(?:ребро\s+)?([A-Za-zА-Яа-я0-9]{2,4})\s+в\s+отношении\s+(\d+)\s*:\s*(\d+)(?:[^.;]*?от\s+(?:вершины\s+|точки\s+)?([A-Za-zА-Яа-я0-9]{1,2}))?/gi;
+  const dividesRegex = new RegExp(
+    `(?:[Тт]очк[аиу]\\s+)?(?:(${NOT_BEFORE_WORD}[A-ZА-Я]${NOT_AFTER_WORD})\\s+)?делит\\s+${EDGE_QUAL}([A-Za-zА-Яа-я0-9]{2,4})\\s+в\\s+отношении\\s+(\\d+)\\s*:\\s*(\\d+)(?:[^.;]*?от\\s+(?:вершины\\s+|точки\\s+)?([A-Za-zА-Яа-я0-9]{1,2}))?`,
+    'g'
+  );
   while ((m = dividesRegex.exec(text)) !== null) {
     const ptName = m[1];
     const edgeTok = splitEdgeToken(m[2], poly);
@@ -247,15 +280,11 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     }
   }
 
-  const singleMidRegex =
-    /\b([A-Za-zА-Яа-я])\s*(?:-|\s+это|\s+есть)?\s*середин[аыуе]\s+(?:ребра\s+|стороны\s+)?([A-Za-zА-Яа-я0-9]{2,4})\b/gi;
-  while ((m = singleMidRegex.exec(text)) !== null) {
-    const edgeTok = splitEdgeToken(m[2], poly);
-    if (edgeTok) addEdgePoint(edgeTok.v1, edgeTok.v2, 0.5, m[1]);
-  }
-
-  const pluralNamedMidRegex =
-    /(?:точк[аи]\s+)?([A-Za-zА-Яа-я](?:\s*(?:,|и)\s*[A-Za-zА-Яа-я])+)\s*(?:-|\s+)?\s*середин[аы]\s+(?:ребер\s+|рёбер\s+|сторон\s+)?([A-Za-zА-Яа-я0-9]{2,4}(?:\s*(?:,|и)\s*[A-Za-zА-Яа-я0-9]{2,4})+)/gi;
+  // Run pluralNamedMidRegex BEFORE singleMidRegex so "M, N и K — середины рёбер PA, PB и PC" pairs all 3 points 1-to-1!
+  const pluralNamedMidRegex = new RegExp(
+    `(?:[Тт]очк[аи]\\s+)?(${NOT_BEFORE_WORD}[A-ZА-Я](?:\\s*(?:,|и)\\s*[A-ZА-Я])+${NOT_AFTER_WORD})\\s*(?:-|\\s+)?\\s*[Сс]ередин[аы]\\s+${EDGE_QUAL}([A-Za-zА-Яа-я0-9]{2,4}(?:\\s*(?:,|и)\\s*[A-Za-zА-Яа-я0-9]{2,4})+)${NOT_AFTER_WORD}`,
+    'g'
+  );
   while ((m = pluralNamedMidRegex.exec(text)) !== null) {
     const names = m[1].split(/,|и/).map((s) => s.trim()).filter(Boolean);
     const edgeStrs = m[2].split(/,|и/).map((s) => s.trim()).filter(Boolean);
@@ -265,8 +294,19 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     }
   }
 
-  const unnamedMidRegex =
-    /середин[аыу]\s+(?:ребра\s+|рёбер\s+|ребер\s+|стороны\s+|сторон\s+)?([A-Za-zА-Яа-я0-9]{2,4}(?:\s*(?:,|и)\s*[A-Za-zА-Яа-я0-9]{2,4})*)/gi;
+  const singleMidRegex = new RegExp(
+    `${NOT_BEFORE_WORD}([A-ZА-Я])\\s*(?:-|\\s+это|\\s+есть)?\\s*[Сс]ередин[аыуе]\\s+${EDGE_QUAL}([A-Za-zА-Яа-я0-9]{2,4})${NOT_AFTER_WORD}`,
+    'g'
+  );
+  while ((m = singleMidRegex.exec(text)) !== null) {
+    const edgeTok = splitEdgeToken(m[2], poly);
+    if (edgeTok) addEdgePoint(edgeTok.v1, edgeTok.v2, 0.5, m[1]);
+  }
+
+  const unnamedMidRegex = new RegExp(
+    `[Сс]ередин[аыу]\\s+${EDGE_QUAL}([A-Za-zА-Яа-я0-9]{2,4}(?:\\s*(?:,|и)\\s*[A-Za-zА-Яа-я0-9]{2,4})*)${NOT_AFTER_WORD}`,
+    'g'
+  );
   while ((m = unnamedMidRegex.exec(text)) !== null) {
     const edgeStrs = m[1].split(/,|и/).map((s) => s.trim()).filter(Boolean);
     for (const es of edgeStrs) {
@@ -293,13 +333,34 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
   const knownNamesSet = new Set<string>(namedPointSpecs.keys());
 
   // --- Check A: Line-Plane Intersection ---
+  // Supports "прямой", "диагонали", "ребра", "отрезка", "луча" intersecting a plane/face/base!
+  const hasLineNoun =
+    lower.includes('прям') ||
+    lower.includes('диагонал') ||
+    lower.includes('ребр') ||
+    lower.includes('отрез');
+  const hasPlaneNoun =
+    lower.includes('плоскост') || lower.includes('гран') || lower.includes('основан');
   const isLinePlaneTask =
-    (lower.includes('точк') && lower.includes('пересечен') && lower.includes('прям') && (lower.includes('плоскост') || lower.includes('гран') || lower.includes('основан'))) ||
-    (lower.includes('пересечен') && lower.includes('прямой') && (lower.includes('плоскост') || lower.includes('гран') || lower.includes('основан')));
+    (lower.includes('точк') && lower.includes('пересечен') && hasLineNoun && hasPlaneNoun) ||
+    (lower.includes('пересечен') &&
+      (lower.includes('прямой') || lower.includes('диагонали') || lower.includes('ребра') || lower.includes('отрезка')) &&
+      hasPlaneNoun);
 
   if (isLinePlaneTask) {
-    const lineMatch = /прям(?:ой|ую|ая)\s+([A-Za-zА-Яа-я0-9]{2,4})\b/i.exec(text);
-    const planeMatch = /(?:плоскост(?:ью|и|ь)|гран(?:ью|и|ь))\s*\(?([A-Za-zА-Яа-я0-9]{3,8})\)?/i.exec(text);
+    // Search specifically in the question/intersection clause (after "пересечен") first so we never grab "ребра AD" from the "Дано" setup!
+    const interIdx = lower.indexOf('пересечен');
+    const interClause = interIdx !== -1 ? text.slice(interIdx) : text;
+    const lineMatch =
+      /(?:прям(?:ой|ую|ая)|диагонал(?:и|ь|ью)(?:\s+куба|\s+параллелепипеда|\s+грани|\s+призмы)?|ребр(?:а|ом|о)|отрез(?:ка|ок|ком))\s+([A-Za-zА-Яа-я0-9]{2,4})(?![A-Za-zА-Яа-я0-9])/i.exec(
+        interClause
+      ) ||
+      /(?:прям(?:ой|ую|ая)|диагонал(?:и|ь|ью)(?:\s+куба|\s+параллелепипеда|\s+грани|\s+призмы)?)\s+([A-Za-zА-Яа-я0-9]{2,4})(?![A-Za-zА-Яа-я0-9])/i.exec(
+        text
+      );
+    const planeMatch = /(?:плоскост(?:ью|и|ь)|гран(?:ью|и|ь))\s*\(?([A-Za-zА-Яа-я0-9]{3,8})\)?/i.exec(
+      interClause
+    );
 
     let linePair = lineMatch ? splitTwoPointToken(lineMatch[1], knownNamesSet) : null;
     if (!linePair) {
@@ -436,9 +497,10 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
 
   // Parallel to plane/face (e.g. "параллельно плоскости ABC", "параллельной грани BCC1B1", "параллельно основанию")
   const parallelPlaneRegex =
-    /(?:параллельн[а-я]+|∥|\/\/)\s+(?:плоскости|грани|основанию)\s*\(?([A-Za-zА-Яа-я0-9]{3,8})?\)?/gi;
+    /(?:параллельн[а-я]+|∥|\/\/)\s+(?:(?:плоскости|грани)\s*\(?([A-Za-zА-Яа-я0-9]{3,8})\)?|(?:плоскости\s+)?основани[юя]\s*\(?([A-Za-zА-Яа-я0-9]{3,8})?\)?)/gi;
   while ((m = parallelPlaneRegex.exec(text)) !== null) {
-    let plPts: string[] | null = m[1] ? splitPlaneToken(m[1], knownNamesSet) : null;
+    const rawPlTok = m[1] || m[2];
+    let plPts: string[] | null = rawPlTok ? splitPlaneToken(rawPlTok, knownNamesSet) : null;
     if (!plPts && lower.includes('основани')) {
       plPts = poly.faces[0].vertices.slice(0, 3);
     }
@@ -446,21 +508,39 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
       const sp0 = namedPointSpecs.get(plPts[0])!;
       const sp1 = namedPointSpecs.get(plPts[1])!;
       const sp2 = namedPointSpecs.get(plPts[2])!;
+      const edge01 = findEdgeByVertices(poly, plPts[0], plPts[1]);
+      const edge12 = findEdgeByVertices(poly, plPts[1], plPts[2]);
       elements.push(
-        {
-          kind: 'parallel_line',
-          id: `parsed-par-pl1-${plPts[0]}-${plPts[1]}`,
-          p1: sp0,
-          p2: sp1,
-          label: `${plPts[0]}${plPts[1]}`,
-        },
-        {
-          kind: 'parallel_line',
-          id: `parsed-par-pl2-${plPts[0]}-${plPts[2]}`,
-          p1: sp0,
-          p2: sp2,
-          label: `${plPts[0]}${plPts[2]}`,
-        }
+        edge01
+          ? {
+              kind: 'parallel_edge',
+              id: `parsed-par-pl1-${edge01.id}`,
+              edgeId: edge01.id,
+              v1: plPts[0],
+              v2: plPts[1],
+            }
+          : {
+              kind: 'parallel_line',
+              id: `parsed-par-pl1-${plPts[0]}-${plPts[1]}`,
+              p1: sp0,
+              p2: sp1,
+              label: `${plPts[0]}${plPts[1]}`,
+            },
+        edge12
+          ? {
+              kind: 'parallel_edge',
+              id: `parsed-par-pl2-${edge12.id}`,
+              edgeId: edge12.id,
+              v1: plPts[1],
+              v2: plPts[2],
+            }
+          : {
+              kind: 'parallel_line',
+              id: `parsed-par-pl2-${plPts[0]}-${plPts[2]}`,
+              p1: sp0,
+              p2: sp2,
+              label: `${plPts[0]}${plPts[2]}`,
+            }
       );
       recognizedSummary.push(`Параллельно плоскости (${plPts.join('')})`);
     }
@@ -502,10 +582,21 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     }
   }
 
-  // Explicit vertices
-  const vertexPhraseRegex =
-    /(?:вершин[аыуе]|через\s+точк[иу]|проходит\s+через)\s+([A-Za-zА-Яа-я0-9]{1,2}(?:\s*(?:,|и)\s*[A-Za-zА-Яа-я0-9]{1,2})*)/gi;
-  while ((m = vertexPhraseRegex.exec(text)) !== null) {
+  // Explicit vertices — first strip reference phrases like "от вершины D", "от точки B", "к вершине A", "из вершины S"
+  // NOTE: Do NOT use \b before Cyrillic prepositions!
+  const textWithoutRefAnchors = text.replace(
+    new RegExp(
+      `${NOT_BEFORE_WORD}(?:считая\\s+)?(?:от|к|до|из|около|у)\\s+(?:вершин[ыеу]|точк[иеу])\\s+[A-Za-zА-Яа-я0-9]{1,2}${NOT_AFTER_WORD}`,
+      'gi'
+    ),
+    ' '
+  );
+
+  const vertexPhraseRegex = new RegExp(
+    `(?:вершин[аыуе]|через\\s+точк[иу]|проходит\\s+через|сечение\\s+плоскостью)\\s+([A-Za-zА-Яа-я0-9]{1,2}(?:\\s*(?:,|и)\\s*[A-Za-zА-Яа-я0-9]{1,2})*)${NOT_AFTER_WORD}`,
+    'gi'
+  );
+  while ((m = vertexPhraseRegex.exec(textWithoutRefAnchors)) !== null) {
     const tokens = m[1].split(/,|и/).map((s) => s.trim()).filter(Boolean);
     for (const tok of tokens) {
       if (tok[0] === tok[0].toUpperCase()) {
@@ -515,10 +606,25 @@ export function parseProblemTextLocal(rawText: string): ParseResult {
     }
   }
 
-  const singleVertRegex = /(?:вершин[уеыа]|точк[уеа])\s+([A-ZА-Я]\d?)\b/g;
-  while ((m = singleVertRegex.exec(text)) !== null) {
+  const singleVertRegex = new RegExp(
+    `(?:вершин[уеыа]|точк[уеа])\\s+([A-ZА-Я]\\d?)${NOT_AFTER_WORD}`,
+    'gi'
+  );
+  while ((m = singleVertRegex.exec(textWithoutRefAnchors)) !== null) {
     const clean = normalizeVertexToken(m[1]).toUpperCase();
     if (validVertexIds.has(clean)) addVertexPoint(clean);
+  }
+
+  // Also support compact plane naming like "сечение плоскостью AB1D1" or "сечение (A1BC)" when 3-char token consists of known vertices!
+  const compactPlaneSecRegex =
+    /сечени[ея]\s+(?:[а-яё]+\s+)?(?:плоскостью\s+)?\(?([A-Za-zА-Яа-я0-9]{3,6})\)?/gi;
+  while ((m = compactPlaneSecRegex.exec(textWithoutRefAnchors)) !== null) {
+    const plIds = splitPlaneToken(m[1], knownNamesSet);
+    if (plIds && plIds.length === 3) {
+      for (const pid of plIds) {
+        if (validVertexIds.has(pid)) addVertexPoint(pid);
+      }
+    }
   }
 
   // Effective degrees of freedom: given_line = 2, perpendicular_line = 2!
