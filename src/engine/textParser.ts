@@ -136,20 +136,29 @@ function detectPolyhedronType(text: string): PolyhedronType {
 
 /**
  * Remaps non-standard pyramid/tetrahedron apex letters in school problem statements:
- * - For tetrahedron (model `DABC`): if problem uses `SABC` or `PABC`, maps apex `S`/`P` -> `D` inside uppercase vertex tokens!
- * - For quad_pyramid (model `SABCD`): if problem uses `PABCD` or `MABCD`, maps apex `P`/`M` -> `S`!
+ * - For tetrahedron (model `DABC`): if problem uses `SABC` or `PABC`, maps every standalone/compound geometric token apex `S`/`P` -> `D`!
+ * - For quad_pyramid (model `SABCD`): if problem uses `PABCD` (or `TABCD`), maps every standalone/compound geometric token apex `P`/`T` -> `S`!
+ * Uses Unicode-safe boundaries so uppercase Latin tokens (`PA`, `MP`, `PCB`, `BDP`, `P`) are all remapped cleanly without touching Cyrillic words.
  */
+function replaceApexLetterInGeometryTokens(src: string, fromApex: string, toApex: string): string {
+  // Match any standalone uppercase Latin geometry token (1..6 chars, e.g. "P", "PA", "MP", "PCB", "BDP", "PABCD")
+  return src.replace(
+    /(?<![A-Za-zА-Яа-яЁё0-9])[A-Z0-9]{1,6}(?![A-Za-zА-Яа-яЁё0-9])/g,
+    (tok) => (tok.includes(fromApex) ? tok.split(fromApex).join(toApex) : tok)
+  );
+}
+
 function remapApexNotation(src: string, polyType: PolyhedronType): string {
   if (polyType === 'tetrahedron') {
-    if (/\bSABC\b|\bSA\b|\bSB\b|\bSC\b/.test(src) && !/\bDABC\b/.test(src)) {
-      return src.replace(/\bSABC\b/g, 'DABC').replace(/\b([ABC])S\b/g, '$1D').replace(/\bS([ABC])\b/g, 'D$1').replace(/\bS\b/g, 'D');
+    if (/(?<![A-Za-zА-Яа-яЁё0-9])(?:SABC|SA|SB|SC)(?![A-Za-zА-Яа-яЁё0-9])/.test(src) && !/\bDABC\b/.test(src)) {
+      return replaceApexLetterInGeometryTokens(src, 'S', 'D');
     }
-    if (/\bPABC\b|\bPA\b|\bPB\b|\bPC\b/.test(src) && !/\bDABC\b/.test(src)) {
-      return src.replace(/\bPABC\b/g, 'DABC').replace(/\b([ABC])P\b/g, '$1D').replace(/\bP([ABC])\b/g, 'D$1').replace(/\bP\b/g, 'D');
+    if (/(?<![A-Za-zА-Яа-яЁё0-9])(?:PABC|PA|PB|PC)(?![A-Za-zА-Яа-яЁё0-9])/.test(src) && !/\bDABC\b/.test(src)) {
+      return replaceApexLetterInGeometryTokens(src, 'P', 'D');
     }
   } else if (polyType === 'quad_pyramid') {
-    if (/\bPABCD\b/.test(src) && !/\bSABCD\b/.test(src)) {
-      return src.replace(/\bPABCD\b/g, 'SABCD').replace(/\b([ABCD])P\b/g, '$1S').replace(/\bP([ABCD])\b/g, 'S$1').replace(/\bP\b/g, 'S');
+    if (/(?<![A-Za-zА-Яа-яЁё0-9])PABCD(?![A-Za-zА-Яа-яЁё0-9])/.test(src) && !/\bSABCD\b/.test(src)) {
+      return replaceApexLetterInGeometryTokens(src, 'P', 'S');
     }
   }
   return src;
