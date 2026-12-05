@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Camera, CheckCircle2, ImagePlus, KeyRound, Sparkles, Trash2, Wand2 } from 'lucide-react';
-import { getSavedGeminiKey, parseWithGemini, saveGeminiKey } from '../engine/aiParser';
+import { getSavedGeminiKey, parseWithAI, saveGeminiKey } from '../engine/aiParser';
 import { POLYHEDRA, POLYHEDRON_LIST } from '../engine/polyhedra';
 import { GivenElement, PolyhedronType } from '../types/geometry';
 
@@ -69,20 +69,13 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
 
   const handleAIRecognize = async () => {
     if (!imageBase64) return;
-    if (!apiKey.trim()) {
-      setShowKeyInput(true);
-      setStatusMessage({
-        type: 'warn',
-        text: 'Для автоматического ИИ-распознавания фото вставьте бесплатный ключ Google Gemini API — либо отметьте точки с вашего фото кликом на 3D-чертеже справа (это полностью бесплатно и не требует ключей).',
-      });
-      return;
-    }
-
     setIsAnalyzing(true);
     setStatusMessage(null);
     try {
-      saveGeminiKey(apiKey);
-      const parsed = await parseWithGemini({
+      if (apiKey.trim()) {
+        saveGeminiKey(apiKey);
+      }
+      const parsed = await parseWithAI({
         apiKey,
         imageBase64,
         imageMimeType,
@@ -98,10 +91,19 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
         text: `Чертеж распознан (${POLYHEDRA[parsed.polyhedronType].name})! Проверьте точки на интерактивном чертеже справа.`,
       });
     } catch (err) {
-      setStatusMessage({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Не удалось распознать изображение.',
-      });
+      const msg = err instanceof Error ? err.message : 'Не удалось распознать изображение.';
+      if (msg.startsWith('NEEDS_KEY:')) {
+        setShowKeyInput(true);
+        setStatusMessage({
+          type: 'warn',
+          text: msg.replace('NEEDS_KEY: ', ''),
+        });
+      } else {
+        setStatusMessage({
+          type: 'err',
+          text: msg,
+        });
+      }
     } finally {
       setIsAnalyzing(false);
     }

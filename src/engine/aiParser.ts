@@ -5,7 +5,6 @@ import { normalizeVertexToken, ParseResult } from './textParser';
 const STORAGE_KEY = 'stereometry_gemini_api_key';
 
 export function getSavedGeminiKey(): string {
-  // Prefer env var if baked in at deploy time, otherwise localStorage
   const envKey = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GEMINI_API_KEY;
   if (envKey && envKey.trim().length > 10) return envKey.trim();
   try {
@@ -39,11 +38,8 @@ const SYSTEM_INSTRUCTION = `Ты — математический парсер �
 {
   "polyhedronType": "cube" | "parallelepiped" | "tetrahedron" | "quad_pyramid" | "tri_prism" | "hex_prism",
   "points": [
-    // Если точка — вершина многогранника:
     { "kind": "vertex", "vertexId": "D1" },
-    // Если точка лежит на ребре v1-v2 (ratio от 0.05 до 0.95, где 0.5 — середина, ближе к v1 -> меньше 0.5):
     { "kind": "edge", "label": "M", "v1": "A", "v2": "A1", "ratio": 0.5 },
-    // Если секущая плоскость параллельна ребру v1-v2:
     { "kind": "parallel_edge", "v1": "B", "v2": "C" }
   ],
   "notes": "Краткое пояснение, что распознано на русском языке"
@@ -148,15 +144,65 @@ function convertAIResponse(raw: RawAIResponse): ParseResult {
   };
 }
 
-export async function parseWithGemini(params: {
-  apiKey: string;
+/**
+ * First tries the secure backend proxy `/api/parse` (Vercel Serverless Function where GEMINI_API_KEY
+ * is stored privately on the server). If `/api/parse` is not available (e.g. static GitHub Pages or local dev),
+ * falls back to client-side `apiKey` if provided.
+ */
+export async function parseWithAI(params: {
+  apiKey?: string;
   problemText?: string;
   imageBase64?: string;
   imageMimeType?: string;
 }): Promise<ParseResult> {
   const { apiKey, problemText, imageBase64, imageMimeType } = params;
-  const parts: Record<string, unknown>[] = [];
 
+  // 1. Try secure backend endpoint `/api/parse` first!
+  try {
+    const customApiBase =
+      (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '';
+    const endpoint = `${customApiBase.replace(/\/$/, '')}/api/parse`;
+
+    const serverRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        problemText,
+        imageBase64,
+        imageMimeType,
+      }),
+    });
+
+    const contentType = serverRes.headers.get('content-type') || '';
+    if (serverRes.ok && contentType.includes('application/json')) {
+      const parsedJson: RawAIResponse = await serverRes.json();
+      return convertAIResponse(parsedJson);
+    }
+
+    // If server returned a structured JSON error
+    if (!serverRes.ok && contentType.includes('application/json')) {
+      const errObj = await serverRes.json().catch(() => null);
+      if (errObj?.error === 'UPSTREAM_ERROR' || errObj?.error === 'EMPTY_AI_RESPONSE') {
+        throw new Error(errObj.message || 'Ошибка ИИ на сервере.');
+      }
+      // If SERVER_KEY_NOT_CONFIGURED (503) or 404, fall through to optional local key fallback
+    }
+  } catch (e) {
+    // Re-throw real upstream errors, ignore network/404 when running on static host
+    if (e instanceof Error && e.message.startsWith('Ошибка Gemini API')) {
+      throw e;
+    }
+  }
+
+  // 2. Fallback: direct call if user/build supplied a key
+  const effectiveKey = (apiKey || getSavedGeminiKey()).trim();
+  if (!effectiveKey) {
+    throw new Error(
+      'NEEDS_KEY: Серверный ключ GEMINI_API_KEY ещё не подключён (добавьте его в настройках Vercel -> Environment Variables -> GEMINI_API_KEY, либо укажите свой ключ ниже).'
+    );
+  }
+
+  const parts: Record<string, unknown>[] = [];
   if (problemText && problemText.trim()) {
     parts.push({ text: `Условие задачи: ${problemText.trim()}` });
   } else {
@@ -175,7 +221,7 @@ export async function parseWithGemini(params: {
   }
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-    apiKey.trim()
+    effectiveKey
   )}`;
 
   const response = await fetch(url, {
