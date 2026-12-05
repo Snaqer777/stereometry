@@ -191,15 +191,24 @@ export async function parseWithAI(params: {
       return convertAIResponse(parsedJson);
     }
 
-    if (!serverRes.ok && contentType.includes('application/json')) {
-      const errObj = await serverRes.json().catch(() => null);
-      if (errObj?.error === 'UPSTREAM_ERROR' || errObj?.error === 'EMPTY_AI_RESPONSE') {
-        throw new Error(errObj.message || 'Ошибка ИИ на сервере.');
+    if (!serverRes.ok) {
+      if (contentType.includes('application/json')) {
+        const errObj = await serverRes.json().catch(() => null);
+        if (errObj?.error === 'UPSTREAM_ERROR' || errObj?.error === 'EMPTY_AI_RESPONSE') {
+          throw new Error(errObj.message || 'Ошибка ИИ на сервере.');
+        }
+      } else if (serverRes.status === 504) {
+        throw new Error(
+          'UPSTREAM_TIMEOUT: Превышено время ожидания ответа от ИИ-сервера (504 Timeout). Попробуйте нажать «Распознать точки заново».'
+        );
       }
     }
   } catch (e) {
-    if (e instanceof Error && e.message.startsWith('Ошибка Gemini API')) {
-      throw e;
+    if (
+      e instanceof Error &&
+      (e.message.startsWith('Ошибка Gemini API') || e.message.startsWith('UPSTREAM_TIMEOUT:'))
+    ) {
+      throw new Error(e.message.replace('UPSTREAM_TIMEOUT: ', ''));
     }
   }
 

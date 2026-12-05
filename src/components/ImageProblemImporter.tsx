@@ -98,26 +98,82 @@ export const ImageProblemImporter: React.FC<ImageProblemImporterProps> = ({
     }
   };
 
-  const processFile = (file: File) => {
-    const mime = file.type || 'image/jpeg';
-    setImageMimeType(mime);
+  // Compress & resize uploaded image to max 1024px JPEG so upload & Vision API run 5x faster!
+  const compressImageFile = (file: File): Promise<{ previewUrl: string; base64: string; mime: string }> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Ошибка чтения файла'));
+      reader.onload = () => {
+        const rawDataUrl = reader.result as string;
+        const img = new Image();
+        img.onerror = () => {
+          const comma = rawDataUrl.indexOf(',');
+          resolve({
+            previewUrl: rawDataUrl,
+            base64: comma !== -1 ? rawDataUrl.slice(comma + 1) : '',
+            mime: file.type || 'image/jpeg',
+          });
+        };
+        img.onload = () => {
+          const maxDim = 1024;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            const comma = rawDataUrl.indexOf(',');
+            resolve({
+              previewUrl: rawDataUrl,
+              base64: comma !== -1 ? rawDataUrl.slice(comma + 1) : '',
+              mime: file.type || 'image/jpeg',
+            });
+            return;
+          }
+          // Fill white background in case PNG has transparency
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const jpegUrl = canvas.toDataURL('image/jpeg', 0.86);
+          const comma = jpegUrl.indexOf(',');
+          resolve({
+            previewUrl: rawDataUrl,
+            base64: comma !== -1 ? jpegUrl.slice(comma + 1) : '',
+            mime: 'image/jpeg',
+          });
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const processFile = async (file: File) => {
     // Immediately clear old preset points so stale points never mix with the uploaded drawing!
     setStagedElements([]);
     onClearElements();
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result as string;
-      setImagePreviewUrl(dataUrl);
-      const commaIdx = dataUrl.indexOf(',');
-      if (commaIdx !== -1) {
-        const b64 = dataUrl.slice(commaIdx + 1);
-        setImageBase64(b64);
-        // Automatically trigger AI recognition right upon upload!
-        void recognizeImageAuto(b64, mime);
+    try {
+      const { previewUrl, base64, mime } = await compressImageFile(file);
+      setImagePreviewUrl(previewUrl);
+      setImageMimeType(mime);
+      if (base64) {
+        setImageBase64(base64);
+        void recognizeImageAuto(base64, mime);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      setStatusMessage({ type: 'err', text: 'Не удалось прочитать файл изображения.' });
+    }
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
