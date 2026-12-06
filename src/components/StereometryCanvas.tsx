@@ -108,7 +108,7 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
   const activeSvgRef = svgRef || internalSvgRef;
 
   const [isDragging, setIsDragging] = useState(false);
-  const dragStartRef = useRef<{ x: number; y: number; az: number; el: number; moved: boolean } | null>(null);
+  const dragStartRef = useRef<{ pointerId: number; x: number; y: number; az: number; el: number; moved: boolean } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     kind: 'edge' | 'vertex';
     pos2D: Vec2;
@@ -250,23 +250,19 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
   };
 
   const computeNearestHover = (pt2D: Vec2) => {
-    if (!interactiveClickEnabled) {
-      setHoverInfo(null);
-      return;
-    }
+    if (!interactiveClickEnabled) return null;
 
     // 1. Check vertices first (snap radius 14px)
     for (const v of polyhedron.vertices) {
       const sv = sceneLayout.toScreen(v.pos);
       const d = Math.hypot(pt2D.x - sv.x, pt2D.y - sv.y);
       if (d < 14) {
-        setHoverInfo({
-          kind: 'vertex',
+        return {
+          kind: 'vertex' as const,
           pos2D: sv,
           label: `Вершина ${v.label}`,
           vertexId: v.id,
-        });
-        return;
+        };
       }
     }
 
@@ -325,76 +321,69 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
           : bestEdge.ratio === 0.67
           ? '2 : 1'
           : `${Math.round(bestEdge.ratio * 100)}%`;
-      setHoverInfo({
-        kind: 'edge',
+      return {
+        kind: 'edge' as const,
         pos2D: bestEdge.pos2D,
         label: `${bestEdge.v1Label}${bestEdge.v2Label} (${ratioTag})`,
         edgeId: bestEdge.edgeId,
         v1: bestEdge.v1,
         v2: bestEdge.v2,
         ratio: bestEdge.ratio,
-      });
-    } else {
-      setHoverInfo(null);
+      };
     }
+    return null;
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (projectionMode === '3d_interactive') {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setIsDragging(true);
-    }
+    // Track exactly one finger (or the primary mouse button) until it ends.
+    if (dragStartRef.current || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     dragStartRef.current = {
+      pointerId: e.pointerId,
       x: e.clientX,
       y: e.clientY,
       az: azimuth,
       el: elevation,
       moved: false,
     };
+    if (projectionMode === '3d_interactive') setIsDragging(true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const ds = dragStartRef.current;
-    if (ds && projectionMode === '3d_interactive' && isDragging) {
+    if (ds && ds.pointerId !== e.pointerId) return;
+    if (ds) {
       const dx = e.clientX - ds.x;
       const dy = e.clientY - ds.y;
-      if (Math.hypot(dx, dy) > 4) {
-        ds.moved = true;
-      }
-      if (ds.moved) {
-        const newAz = ds.az - dx * 0.0085;
-        const newEl = Math.max(-1.15, Math.min(1.15, ds.el + dy * 0.0085));
-        onRotate(newAz, newEl);
+      if (Math.hypot(dx, dy) > 4) ds.moved = true;
+      if (ds.moved && projectionMode === '3d_interactive') {
+        // Scale to the displayed canvas so a similar swipe rotates by the
+        // same amount on a phone and on a desktop.
+        const width = e.currentTarget.getBoundingClientRect().width || sceneLayout.width;
+        const sensitivity = 0.0085 * sceneLayout.width / width;
+        onRotate(ds.az - dx * sensitivity, Math.max(-1.15, Math.min(1.15, ds.el + dy * sensitivity)));
         setHoverInfo(null);
         return;
       }
     }
-
-    const pt2D = getSvgCoords(e);
-    computeNearestHover(pt2D);
+    if (e.pointerType !== 'touch') setHoverInfo(computeNearestHover(getSvgCoords(e)));
   };
 
-  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+  const finishPointer = (e: React.PointerEvent<SVGSVGElement>, cancelled = false) => {
     const ds = dragStartRef.current;
-    setIsDragging(false);
+    if (!ds || ds.pointerId !== e.pointerId) return;
     dragStartRef.current = null;
+    setIsDragging(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
 
-    if (ds && !ds.moved && interactiveClickEnabled) {
-      const pt2D = getSvgCoords(e);
-      computeNearestHover(pt2D);
-      if (hoverInfo) {
-        if (hoverInfo.kind === 'vertex' && hoverInfo.vertexId && onAddVertexPoint) {
-          onAddVertexPoint(hoverInfo.vertexId);
-        } else if (
-          hoverInfo.kind === 'edge' &&
-          hoverInfo.edgeId &&
-          hoverInfo.v1 &&
-          hoverInfo.v2 &&
-          hoverInfo.ratio !== undefined &&
-          onAddPointOnEdge
-        ) {
-          onAddPointOnEdge(hoverInfo.edgeId, hoverInfo.v1, hoverInfo.v2, hoverInfo.ratio);
-        }
+    if (!cancelled && !ds.moved && interactiveClickEnabled) {
+      // Use the current tap position, not hover state from an earlier render.
+      const hit = computeNearestHover(getSvgCoords(e));
+      setHoverInfo(e.pointerType === 'touch' ? null : hit);
+      if (hit?.kind === 'vertex' && onAddVertexPoint) {
+        onAddVertexPoint(hit.vertexId);
+      } else if (hit?.kind === 'edge' && onAddPointOnEdge) {
+        onAddPointOnEdge(hit.edgeId, hit.v1, hit.v2, hit.ratio);
       }
     }
   };
@@ -439,10 +428,11 @@ export const StereometryCanvas: React.FC<StereometryCanvasProps> = ({
         }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        onPointerUp={(e) => finishPointer(e)}
+        onPointerCancel={(e) => finishPointer(e, true)}
+        onLostPointerCapture={(e) => finishPointer(e, true)}
         onPointerLeave={() => {
-          setIsDragging(false);
-          setHoverInfo(null);
+          if (!dragStartRef.current) setHoverInfo(null);
         }}
       >
         <defs>
